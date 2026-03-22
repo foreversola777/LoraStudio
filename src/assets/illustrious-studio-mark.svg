@@ -1,0 +1,19 @@
+<svg width="256" height="256" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="32" y1="24" x2="224" y2="232" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF0C2"/>
+      <stop offset="0.48" stop-color="#FF9E5E"/>
+      <stop offset="1" stop-color="#FF5A4E"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="52" y1="48" x2="214" y2="210" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8EF2FF"/>
+      <stop offset="1" stop-color="#EAFBFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="56" fill="#050A10"/>
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="url(#bg)"/>
+  <path d="M71 82C71 70.402 80.402 61 92 61H165V84H104C97.3726 84 92 89.3726 92 96V184H71V82Z" fill="#050A10"/>
+  <path d="M118 71H188V94H130C123.373 94 118 99.3726 118 106V184H95V94C95 81.2975 105.297 71 118 71Z" fill="#050A10"/>
+  <path d="M177.5 53L200 75.5V164C200 180.569 186.569 194 170 194H108V170H164C171.732 170 178 163.732 178 156V53H177.5Z" fill="url(#edge)"/>
+  <path d="M164 61L192 89" stroke="#050A10" stroke-width="10" stroke-linecap="round"/>
+</svg>
