@@ -15,7 +15,6 @@ export default function App() {
   const store = useStudio();
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  /* ── Loading splash ──────────────────────────────── */
   if (store.isLoading) {
     return (
       <div className="flex h-screen flex-col items-center justify-center bg-[#0a0a0a]">
@@ -23,18 +22,15 @@ export default function App() {
           <Layers className="h-7 w-7 text-white" />
         </div>
         <Loader2 className="mb-3 h-6 w-6 animate-spin text-indigo-500" />
-        <p className="text-sm text-zinc-500">正在加载工作台...</p>
+        <p className="text-sm text-zinc-500">正在初始化工作室...</p>
       </div>
     );
   }
 
-  /* ── Main layout ─────────────────────────────────── */
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0a0a0a] font-sans text-zinc-300">
-      {/* Header */}
       <Header store={store} onOpenSettings={() => setSettingsOpen(true)} />
 
-      {/* Notifications */}
       {(store.error || store.notice) && (
         <div className="shrink-0 border-b border-zinc-800/60 px-4 py-2">
           {store.error && (
@@ -66,38 +62,23 @@ export default function App() {
         </div>
       )}
 
-      {/* Body: Sidebar + Content */}
       <div className="flex flex-1 overflow-hidden">
         <Sidebar store={store} />
 
         <main className="relative flex flex-1 flex-col overflow-hidden bg-[#0a0a0a]">
-          {store.activeView === "reference" && (
-            <ReferenceView store={store} />
-          )}
-          {store.activeView === "generation" && (
-            <GenerationView store={store} />
-          )}
+          {store.activeView === "reference" && <ReferenceView store={store} />}
+          {store.activeView === "generation" && <GenerationView store={store} />}
           {store.activeView === "dataset" && <DatasetView store={store} />}
           {store.activeView === "training" && <TrainingView store={store} />}
-          {store.activeView === "completed" && (
-            <CompletedView store={store} />
-          )}
+          {store.activeView === "completed" && <CompletedView store={store} />}
         </main>
       </div>
 
-      {/* Footer */}
       <footer className="flex h-6 shrink-0 items-center justify-between border-t border-zinc-800/60 bg-[#0f0f11] px-4 text-[10px] text-zinc-600">
         <div className="flex items-center gap-4">
-          <span>
-            数据集: {store.workspace?.counts.dataset ?? 0} 张
-          </span>
+          <span>数据集 {store.workspace?.counts.dataset ?? 0} 张</span>
           {store.selectedProject && (
-            <span>
-              触发词:{" "}
-              <span className="text-indigo-400">
-                {store.selectedProject.trigger_word}
-              </span>
-            </span>
+            <span className="text-indigo-400">{store.selectedProject.name}</span>
           )}
         </div>
         <div className="flex items-center gap-4">
@@ -107,11 +88,13 @@ export default function App() {
               生成中
             </span>
           )}
-          <span>Illustrious LoRA Studio</span>
+          {store.trainingStatus && (store.trainingStatus.status === "running" || store.trainingStatus.status === "starting") && (
+            <span className="text-emerald-400">训练中</span>
+          )}
+          <span>LoRA Training Studio</span>
         </div>
       </footer>
 
-      {/* Lightbox */}
       <ImageLightbox
         images={store.lightboxImages}
         index={store.lightboxIndex}
@@ -119,10 +102,8 @@ export default function App() {
         onChangeIndex={store.setLightboxIndex}
       />
 
-      {/* Settings modal */}
-      {settingsOpen && (
-        <SettingsModal store={store} onClose={() => setSettingsOpen(false)} />
-      )}
+      {settingsOpen && <SettingsModal store={store} onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }
+

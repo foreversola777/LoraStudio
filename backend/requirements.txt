@@ -6,7 +6,7 @@ httpx==0.28.1
 aiofiles==24.1.0
 pillow==11.3.0
 tomlkit==0.13.3
-transformers==4.57.1
+git+https://github.com/huggingface/transformers
 accelerate==1.13.0
 safetensors==0.7.0
 sentencepiece==0.2.1

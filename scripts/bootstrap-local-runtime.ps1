@@ -2,7 +2,8 @@ param(
   [string]$PythonVersion = "3.10.11",
   [string]$TorchIndexUrl = "https://download.pytorch.org/whl/cu124",
   [string]$SdScriptsRepo = "https://github.com/kohya-ss/sd-scripts.git",
-  [switch]$SkipFrontendInstall
+  [switch]$SkipFrontendInstall,
+  [switch]$SkipLlamaCppInstall
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,6 +14,7 @@ $RuntimeRoot = Join-Path $StudioRoot "runtime"
 $PythonRoot = Join-Path $RuntimeRoot "python"
 $VenvRoot = Join-Path $RuntimeRoot "venv"
 $ToolsRoot = Join-Path $StudioRoot "tools"
+$LlamaCppRoot = Join-Path $ToolsRoot "llama.cpp"
 $DownloadsRoot = Join-Path $StudioRoot "downloads"
 $SdScriptsRoot = Join-Path $ToolsRoot "sd-scripts"
 $PythonExe = Join-Path $PythonRoot "python.exe"
@@ -104,6 +106,17 @@ if (-not (Test-Path $SdScriptsRoot)) {
   git clone $SdScriptsRepo $SdScriptsRoot
 }
 
+if (Test-Path $SdScriptsRoot) {
+  Write-Host "Installing sd-scripts requirements into the local venv"
+  & $VenvPython -m pip install -r (Join-Path $SdScriptsRoot "requirements.txt")
+}
+
+if (-not $SkipLlamaCppInstall) {
+  & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "install-llama-cpp.ps1") `
+    -InstallRoot $LlamaCppRoot `
+    -DownloadsRoot $DownloadsRoot
+}
+
 & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "sync-launcher-shortcut.ps1")
 
 Write-Host ""
@@ -113,3 +126,4 @@ Write-Host "Local venv:   $VenvPython"
 Write-Host "Frontend UI:  $ProjectRoot\\dist\\index.html"
 Write-Host "HF cache:     $HfCacheRoot"
 Write-Host "sd-scripts:   $SdScriptsRoot"
+Write-Host "llama.cpp:    $LlamaCppRoot"

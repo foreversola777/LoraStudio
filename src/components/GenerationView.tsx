@@ -3,7 +3,6 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
-  Loader2,
   Sparkles,
 } from "lucide-react";
 import { useMemo } from "react";
@@ -12,18 +11,19 @@ import type { StudioStore } from "../hooks/useStudio";
 import { cn } from "../lib/utils";
 import { EmptyState, FormGroup, PrimaryButton, SectionCard } from "./ui";
 
-const CATEGORY_LABELS: Record<string, string> = {
-  core: "核心站姿",
-  pose: "姿态变化",
-  close_up: "面部特写",
-  expression: "表情变化",
-  detail: "服装细节",
+const categoryLabels: Record<string, string> = {
+  core: "核心视图",
+  pose: "姿势变化",
+  close_up: "特写",
+  expression: "表情",
+  detail: "细节",
 };
 
-const CATEGORY_ORDER = ["core", "pose", "close_up", "expression", "detail"];
+const categoryOrder = ["core", "pose", "close_up", "expression", "detail"];
 
 export default function GenerationView({ store }: { store: StudioStore }) {
   const {
+    catalog,
     workspace,
     selectedProject,
     viewTemplates,
@@ -45,75 +45,92 @@ export default function GenerationView({ store }: { store: StudioStore }) {
 
   const groupedTemplates = useMemo(() => {
     const groups: Record<string, ViewTemplate[]> = {};
-    for (const t of viewTemplates) {
-      (groups[t.category] ??= []).push(t);
+    for (const template of viewTemplates) {
+      (groups[template.category] ??= []).push(template);
     }
-    return CATEGORY_ORDER.filter((c) => groups[c]).map((c) => ({
-      category: c,
-      label: CATEGORY_LABELS[c] ?? c,
-      templates: groups[c],
-    }));
+    return categoryOrder
+      .filter((category) => groups[category])
+      .map((category) => ({
+        category,
+        label: categoryLabels[category] ?? category,
+        templates: groups[category],
+      }));
   }, [viewTemplates]);
 
   const toggleTemplate = (id: string) => {
-    setSelectedTemplateIds((cur) =>
-      cur.includes(id) ? cur.filter((t) => t !== id) : [...cur, id],
+    setSelectedTemplateIds((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
     );
   };
 
   const toggleGroup = (templates: ViewTemplate[]) => {
-    const ids = templates.map((t) => t.id);
+    const ids = templates.map((template) => template.id);
     const allSelected = ids.every((id) => selectedTemplateIds.includes(id));
     if (allSelected) {
-      setSelectedTemplateIds((cur) => cur.filter((id) => !ids.includes(id)));
+      setSelectedTemplateIds((current) => current.filter((id) => !ids.includes(id)));
     } else {
-      setSelectedTemplateIds((cur) => [...new Set([...cur, ...ids])]);
+      setSelectedTemplateIds((current) => [...new Set([...current, ...ids])]);
     }
   };
 
   if (!selectedProject || !workspace) {
     return (
       <div className="flex flex-1 items-center justify-center">
-        <EmptyState icon={<Sparkles />} title="请先选择项目并上传参考图" description="返回第一步选择项目" />
+        <EmptyState icon={<Sparkles />} title="先选择一个项目" description="先准备好参考图，再进入视图生成。" />
       </div>
     );
   }
 
-  const noRefs = workspace.references.length === 0;
+  const noReferences = workspace.references.length === 0;
 
   return (
     <div className="flex flex-1 overflow-hidden">
-      {/* Left: Templates + params */}
-      <div className="w-[400px] shrink-0 overflow-y-auto border-r border-zinc-800/60 p-6">
+      <div className="w-[420px] shrink-0 overflow-y-auto border-r border-zinc-800/60 p-6">
         <div className="space-y-5">
           <div>
-            <h2 className="text-lg font-semibold text-zinc-100">生成白底训练视角</h2>
+            <h2 className="text-lg font-semibold text-zinc-100">基于参考图生成白底训练图</h2>
             <p className="mt-1 text-xs text-zinc-500">
-              选择要生成的视角模板，然后点击生成
+              这里会使用你选择的 Qwen Edit 模型，根据参考图和视图模板批量生成训练图。
             </p>
           </div>
 
-          {noRefs && (
+          {noReferences && (
             <div className="flex items-center gap-2 rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-3 text-xs text-yellow-300">
               <AlertCircle className="h-4 w-4 shrink-0" />
-              请先上传参考图再生成视角
+              当前项目还没有参考图，先去上传或生成参考图。
             </div>
           )}
 
-          {/* Template selection */}
+          <SectionCard title="Qwen Edit 模型">
+            <FormGroup label="当前模型">
+              <select
+                className="form-input text-xs"
+                value={generationForm.qwen_model_id ?? ""}
+                onChange={(event) =>
+                  setGenerationForm((current) => ({ ...current, qwen_model_id: event.target.value || null }))
+                }
+              >
+                {catalog?.qwen_edit_models.map((item) => (
+                  <option key={item.path} value={item.path}>
+                    {item.source === "configured" ? item.label : item.relative_path}
+                  </option>
+                ))}
+              </select>
+            </FormGroup>
+          </SectionCard>
+
           <SectionCard
-            title="视角模板"
-            subtitle={`已选 ${selectedTemplateIds.length} / ${viewTemplates.length} 个`}
+            title="视图模板"
+            subtitle={`已选择 ${selectedTemplateIds.length} / ${viewTemplates.length} 个模板`}
           >
             <div className="space-y-4">
               {groupedTemplates.map((group) => {
-                const groupIds = group.templates.map((t) => t.id);
-                const allChecked = groupIds.every((id) => selectedTemplateIds.includes(id));
-                const someChecked = groupIds.some((id) => selectedTemplateIds.includes(id));
+                const groupIds = group.templates.map((template) => template.id);
+                const allSelected = groupIds.every((id) => selectedTemplateIds.includes(id));
+                const partiallySelected = groupIds.some((id) => selectedTemplateIds.includes(id));
 
                 return (
                   <div key={group.category}>
-                    {/* Group header */}
                     <button
                       type="button"
                       onClick={() => toggleGroup(group.templates)}
@@ -122,28 +139,27 @@ export default function GenerationView({ store }: { store: StudioStore }) {
                       <div
                         className={cn(
                           "flex h-4 w-4 items-center justify-center rounded border transition-colors",
-                          allChecked
+                          allSelected
                             ? "border-indigo-500 bg-indigo-600"
-                            : someChecked
+                            : partiallySelected
                               ? "border-indigo-500/50 bg-indigo-600/30"
                               : "border-zinc-700",
                         )}
                       >
-                        {(allChecked || someChecked) && <Check className="h-3 w-3 text-white" />}
+                        {(allSelected || partiallySelected) && <Check className="h-3 w-3 text-white" />}
                       </div>
                       <span className="text-xs font-semibold uppercase tracking-wider text-indigo-400">
                         {group.label} ({group.templates.length})
                       </span>
                     </button>
-                    {/* Templates */}
                     <div className="space-y-1 pl-6">
-                      {group.templates.map((t) => {
-                        const checked = selectedTemplateIds.includes(t.id);
+                      {group.templates.map((template) => {
+                        const checked = selectedTemplateIds.includes(template.id);
                         return (
                           <button
-                            key={t.id}
+                            key={template.id}
                             type="button"
-                            onClick={() => toggleTemplate(t.id)}
+                            onClick={() => toggleTemplate(template.id)}
                             className={cn(
                               "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors",
                               checked ? "bg-indigo-500/10" : "hover:bg-zinc-800/50",
@@ -157,9 +173,9 @@ export default function GenerationView({ store }: { store: StudioStore }) {
                             >
                               {checked && <Check className="h-2.5 w-2.5 text-white" />}
                             </div>
-                            <span className="text-xs text-zinc-300">{t.label}</span>
+                            <span className="text-xs text-zinc-300">{template.label}</span>
                             <span className="ml-auto rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-500">
-                              {t.shot_type}
+                              {template.shot_type}
                             </span>
                           </button>
                         );
@@ -171,33 +187,44 @@ export default function GenerationView({ store }: { store: StudioStore }) {
             </div>
           </SectionCard>
 
-          {/* Generation parameters */}
           <SectionCard title="生成参数">
             <div className="space-y-3">
-              <FormGroup label="反向提示词">
+              <FormGroup label="Negative Prompt">
                 <textarea
                   className="form-input h-20 resize-none text-xs"
                   value={generationForm.negative_prompt}
-                  onChange={(e) => setGenerationForm((f) => ({ ...f, negative_prompt: e.target.value }))}
+                  onChange={(event) =>
+                    setGenerationForm((current) => ({ ...current, negative_prompt: event.target.value }))
+                  }
                 />
               </FormGroup>
               <div className="grid grid-cols-3 gap-3">
-                <FormGroup label="推理步数">
+                <FormGroup label="Steps">
                   <input
                     type="number"
                     className="form-input text-xs"
                     value={generationForm.num_inference_steps}
-                    onChange={(e) => setGenerationForm((f) => ({ ...f, num_inference_steps: Number(e.target.value) }))}
+                    onChange={(event) =>
+                      setGenerationForm((current) => ({
+                        ...current,
+                        num_inference_steps: Number(event.target.value),
+                      }))
+                    }
                     min={1}
                     max={100}
                   />
                 </FormGroup>
-                <FormGroup label="引导系数">
+                <FormGroup label="Guidance">
                   <input
                     type="number"
                     className="form-input text-xs"
                     value={generationForm.guidance_scale}
-                    onChange={(e) => setGenerationForm((f) => ({ ...f, guidance_scale: Number(e.target.value) }))}
+                    onChange={(event) =>
+                      setGenerationForm((current) => ({
+                        ...current,
+                        guidance_scale: Number(event.target.value),
+                      }))
+                    }
                     min={0}
                     max={30}
                     step={0.5}
@@ -208,7 +235,12 @@ export default function GenerationView({ store }: { store: StudioStore }) {
                     type="number"
                     className="form-input text-xs"
                     value={generationForm.true_cfg_scale}
-                    onChange={(e) => setGenerationForm((f) => ({ ...f, true_cfg_scale: Number(e.target.value) }))}
+                    onChange={(event) =>
+                      setGenerationForm((current) => ({
+                        ...current,
+                        true_cfg_scale: Number(event.target.value),
+                      }))
+                    }
                     min={0}
                     max={30}
                     step={0.5}
@@ -220,41 +252,30 @@ export default function GenerationView({ store }: { store: StudioStore }) {
 
           <PrimaryButton
             loading={isGenerating}
-            disabled={noRefs || selectedTemplateIds.length === 0}
+            disabled={noReferences || selectedTemplateIds.length === 0}
             onClick={() => void generate()}
             className="w-full"
           >
             <Sparkles className="h-4 w-4" />
-            {isGenerating ? "生成中..." : `生成 ${selectedTemplateIds.length} 个视角`}
+            {isGenerating ? "生成中..." : `生成 ${selectedTemplateIds.length} 个视图模板`}
           </PrimaryButton>
-          <p className="text-center text-xs text-zinc-600">参考图: {workspace.references.length} 张</p>
+          <p className="text-center text-xs text-zinc-600">当前参考图：{workspace.references.length} 张</p>
         </div>
       </div>
 
-      {/* Right: Generated results */}
       <div className="flex-1 overflow-y-auto p-6">
         {workspace.generated.length === 0 ? (
-          isGenerating ? (
-            <div className="flex flex-col items-center justify-center py-20">
-              <div className="relative mb-6">
-                <div className="h-20 w-20 animate-spin rounded-full border-4 border-zinc-800 border-t-indigo-500" />
-                <Sparkles className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 text-indigo-400" />
-              </div>
-              <p className="text-sm font-medium text-zinc-300">正在生成白底训练视角...</p>
-              <p className="mt-1 text-xs text-zinc-600">这可能需要几分钟</p>
-            </div>
-          ) : (
-            <EmptyState icon={<Sparkles />} title="还没有生成结果" description="配置模板和参数后点击「生成」" />
-          )
+          <EmptyState
+            icon={<Sparkles />}
+            title="还没有生成结果"
+            description={isGenerating ? "Qwen Edit 正在生成图像，请稍等。" : "选择模板并开始生成。"}
+          />
         ) : (
           <div className="space-y-4">
-            {/* Toolbar */}
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <h3 className="text-sm font-semibold text-zinc-100">
-                  生成结果 ({workspace.generated.length})
-                </h3>
-                <span className="text-xs text-zinc-500">已选 {selectedGeneratedNames.length} 张</span>
+                <h3 className="text-sm font-semibold text-zinc-100">生成结果 ({workspace.generated.length})</h3>
+                <span className="text-xs text-zinc-500">已选择 {selectedGeneratedNames.length} 张</span>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -269,34 +290,31 @@ export default function GenerationView({ store }: { store: StudioStore }) {
                   onClick={clearGeneratedSelection}
                   className="rounded-md border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 hover:bg-zinc-800"
                 >
-                  清除
+                  清空
                 </button>
               </div>
             </div>
 
-            {/* Image grid */}
             <div className="grid grid-cols-3 gap-3 xl:grid-cols-4">
-              {workspace.generated.map((img, idx) => {
-                const selected = selectedGeneratedNames.includes(img.name);
+              {workspace.generated.map((image, index) => {
+                const selected = selectedGeneratedNames.includes(image.name);
                 return (
                   <button
-                    key={img.name}
+                    key={image.name}
                     type="button"
-                    onClick={() => toggleGeneratedSelection(img.name)}
+                    onClick={() => toggleGeneratedSelection(image.name)}
                     onDoubleClick={() =>
                       openLightbox(
-                        workspace.generated.map((g) => ({ url: g.url, name: g.name })),
-                        idx,
+                        workspace.generated.map((item) => ({ url: item.url, name: item.name })),
+                        index,
                       )
                     }
                     className={cn(
                       "group relative aspect-square overflow-hidden rounded-lg border-2 transition-colors",
-                      selected
-                        ? "border-indigo-500 shadow-lg shadow-indigo-500/20"
-                        : "border-zinc-800 hover:border-zinc-600",
+                      selected ? "border-indigo-500 shadow-lg shadow-indigo-500/20" : "border-zinc-800 hover:border-zinc-600",
                     )}
                   >
-                    <img src={img.url} alt={img.name} className="h-full w-full object-cover" />
+                    <img src={image.url} alt={image.name} className="h-full w-full object-cover" />
                     <div
                       className={cn(
                         "absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded-full border transition-colors",
@@ -306,18 +324,15 @@ export default function GenerationView({ store }: { store: StudioStore }) {
                       {selected && <Check className="h-3 w-3 text-white" />}
                     </div>
                     <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 to-transparent px-2 py-1">
-                      <span className="text-[10px] text-white/80">{img.name}</span>
+                      <span className="text-[10px] text-white/80">{image.name}</span>
                     </div>
                   </button>
                 );
               })}
             </div>
 
-            {/* Import bar */}
             <div className="flex items-center justify-between rounded-lg border border-zinc-800/60 bg-zinc-900/50 p-4">
-              <div className="text-sm text-zinc-400">
-                选中 {selectedGeneratedNames.length} 张 → 加入训练数据集
-              </div>
+              <div className="text-sm text-zinc-400">选中的图像会复制到数据集目录，并保留 caption 编辑流程。</div>
               <div className="flex items-center gap-3">
                 <PrimaryButton
                   loading={isImporting}
@@ -325,14 +340,14 @@ export default function GenerationView({ store }: { store: StudioStore }) {
                   onClick={() => void importSelected()}
                 >
                   <CheckCircle2 className="h-4 w-4" />
-                  加入数据集
+                  导入数据集
                 </PrimaryButton>
                 <button
                   type="button"
                   onClick={() => setActiveView("dataset")}
                   className="flex items-center gap-2 rounded-md border border-zinc-800 px-4 py-2 text-sm text-zinc-400 transition-colors hover:bg-zinc-800"
                 >
-                  下一步
+                  进入打标
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -343,3 +358,4 @@ export default function GenerationView({ store }: { store: StudioStore }) {
     </div>
   );
 }
+

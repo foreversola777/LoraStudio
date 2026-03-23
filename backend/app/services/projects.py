@@ -4,7 +4,7 @@ import re
 import uuid
 from pathlib import Path
 
-from ..schemas import CreateProjectRequest, ProjectRecord
+from ..schemas import CreateProjectRequest, ProjectRecord, UpdateProjectRequest
 from ..storage import list_projects, load_settings, save_project
 
 
@@ -37,6 +37,7 @@ def create_project(request: CreateProjectRequest) -> ProjectRecord:
     paths = {
         "project_root": str(project_root),
         "references_dir": str(project_root / "references"),
+        "ref_outputs_dir": str(project_root / "ref_outputs"),
         "generated_dir": str(project_root / "generated"),
         "dataset_dir": str(project_root / "dataset"),
         "training_dir": str(project_root / "training"),
@@ -68,3 +69,21 @@ def get_project(project_id: str) -> ProjectRecord:
         if project.id == project_id:
             return project
     raise FileNotFoundError(project_id)
+
+
+def update_project(project_id: str, request: UpdateProjectRequest) -> ProjectRecord:
+    project = get_project(project_id)
+    if request.summary is not None:
+        project.summary = request.summary.strip()
+    if request.notes is not None:
+        project.notes = request.notes.strip()
+    return save_project(project)
+
+
+def delete_project(project_id: str) -> None:
+    import shutil
+
+    project = get_project(project_id)
+    project_root = Path(project.paths["project_root"])
+    if project_root.exists():
+        shutil.rmtree(project_root)

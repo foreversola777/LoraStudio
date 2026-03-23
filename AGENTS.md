@@ -113,13 +113,12 @@ When designing UX, validations, defaults, or docs, do not present `6` images as 
 
 ## Current Implementation State
 
-At the time this file was written:
-
-- The root project has a new frontend and backend scaffold.
-- The root project documents realistic dataset guidance.
-- A Qwen Edit service skeleton exists in `backend/app/services/qwen_image_edit.py`.
-- The local bootstrap scripts exist but may not have been executed yet.
-- Real end-to-end generation, captioning, and training orchestration still need further implementation and runtime verification.
+- 前后端完整实现：项目管理、参考图上传/生成、Qwen Edit 视图生成、数据集管理、自动打标、sd-scripts 训练。
+- 文生图生成参考图支持独立 LoRA 权重、正/负向 LoRA 标记、生成输出画廊浏览选择。
+- 训练参数针对 RTX 4090 (24GB) 优化：Prodigy / cosine / bf16 / batch_size=2 / SDPA。
+- Qwen Edit 支持 FP8 / GGUF 预量化模型 + CPU offload 适配 24GB VRAM。
+- 打标使用 Qwen3.5-4B（原生多模态），支持 AWQ / GPTQ / GGUF 预量化模型，需 transformers 从 git main 安装。
+- 本地 bootstrap 脚本用于初始化运行环境。
 
 ## Communication Preference
 

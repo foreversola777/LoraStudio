@@ -1,395 +1,580 @@
-import {
-  Activity,
-  AlertCircle,
-  Play,
-  Terminal,
-} from "lucide-react";
-import { useState } from "react";
+import { type ReactNode } from "react";
+import { Activity, AlertCircle, FolderOpen, Play, Terminal } from "lucide-react";
 import type { StudioStore } from "../hooks/useStudio";
-import { EmptyState, FormGroup, PrimaryButton, SectionCard } from "./ui";
 import { cn } from "../lib/utils";
-
-type TrainingPhase = "config" | "training" | "done";
+import { EmptyState, FormGroup, PrimaryButton, SectionCard } from "./ui";
 
 export default function TrainingView({ store }: { store: StudioStore }) {
-  const { workspace, selectedProject, guidance, setActiveView } = store;
-
-  /* ── local training config state ─────────────────── */
-  const [projectName, setProjectName] = useState(
-    selectedProject?.slug ?? "my_character_lora",
-  );
-  const [triggerWord] = useState(selectedProject?.trigger_word ?? "");
-  const [epochs, setEpochs] = useState(10);
-  const [batchSize, setBatchSize] = useState(4);
-  const [resolution, setResolution] = useState("1024");
-  const [networkDim, setNetworkDim] = useState(32);
-  const [networkAlpha, setNetworkAlpha] = useState(16);
-  const [optimizerType, setOptimizerType] = useState("Prodigy");
-  const [learningRate, setLearningRate] = useState("1.0");
-  const [lrScheduler, setLrScheduler] = useState("cosine");
-
-  /* ── simulated training state ────────────────────── */
-  const [phase, setPhase] = useState<TrainingPhase>("config");
-  const [currentEpoch, setCurrentEpoch] = useState(0);
-  const [currentStep, setCurrentStep] = useState(0);
-  const [totalSteps, setTotalSteps] = useState(0);
-  const [lossHistory, setLossHistory] = useState<number[]>([]);
-  const [logs, setLogs] = useState<string[]>([]);
+  const {
+    catalog,
+    workspace,
+    selectedProject,
+    guidance,
+    trainingForm,
+    setTrainingForm,
+    trainingStatus,
+    isStartingTraining,
+    startTraining,
+    setActiveView,
+  } = store;
 
   if (!selectedProject || !workspace) {
     return (
       <div className="flex flex-1 items-center justify-center">
-        <EmptyState
-          icon={<Activity />}
-          title="请先选择项目并准备数据集"
-          description="返回前面的步骤准备训练数据"
-        />
+        <EmptyState icon={<Activity />} title="先选择项目" description="准备好数据集后再进入训练页面。" />
       </div>
     );
   }
 
   const datasetCount = workspace.counts.dataset;
   const recommendedTarget = guidance?.recommended_target ?? 20;
+  const status = trainingStatus?.status ?? "idle";
+  const isRunning = status === "running" || status === "starting";
 
-  const addLog = (msg: string) =>
-    setLogs((prev) => [
-      ...prev,
-      `[${new Date().toLocaleTimeString()}] ${msg}`,
-    ]);
-
-  /* ── simulated training ──────────────────────────── */
-  const startTraining = async () => {
-    if (datasetCount === 0) return;
-    setPhase("training");
-    setLossHistory([]);
-    setCurrentEpoch(0);
-    setCurrentStep(0);
-    addLog("正在初始化训练环境...");
-    await sleep(1500);
-
-    const stepsPerEpoch = Math.ceil(datasetCount / batchSize);
-    const total = stepsPerEpoch * epochs;
-    setTotalSteps(total);
-    addLog("正在缓存 latents...");
-    await sleep(1000);
-    addLog("开始训练...");
-
-    let loss = 0.15;
-    let step = 0;
-
-    for (let e = 1; e <= epochs; e++) {
-      setCurrentEpoch(e);
-      for (let s = 1; s <= stepsPerEpoch; s++) {
-        step++;
-        setCurrentStep(step);
-        loss = loss * 0.98 + Math.random() * 0.005;
-        setLossHistory((prev) => {
-          const next = [...prev, loss];
-          return next.length > 100 ? next.slice(-100) : next;
-        });
-        if (step % 5 === 0 || s === stepsPerEpoch) {
-          addLog(
-            `Epoch ${e}/${epochs} | Step ${step}/${total} | Loss: ${loss.toFixed(4)} | LR: ${learningRate}`,
-          );
-        }
-        await sleep(80);
-      }
-      addLog(`已保存 epoch ${e} 中间模型`);
-    }
-
-    addLog("训练完成！");
-    setPhase("done");
-    setActiveView("completed");
-  };
-
-  /* ── render ──────────────────────────────────────── */
-  if (phase === "config") {
-    return (
-      <div className="flex-1 overflow-y-auto p-8">
-        <div className="mx-auto max-w-4xl space-y-6">
+  return (
+    <div className="flex-1 overflow-y-auto p-8">
+      <div className="mx-auto grid max-w-6xl grid-cols-[420px,1fr] gap-6">
+        <div className="space-y-6">
           <div>
-            <h2 className="text-lg font-semibold text-zinc-100">
-              训练配置
-            </h2>
+            <h2 className="text-lg font-semibold text-zinc-100">sd-scripts LoRA 训练</h2>
             <p className="mt-1 text-xs text-zinc-500">
-              配置 LoRA 训练参数，当前数据集 {datasetCount} 张图
+              使用 sd-scripts 在本地进行 SDXL LoRA 训练，参数已针对 RTX 4090 优化。
             </p>
           </div>
 
           {datasetCount === 0 && (
-            <div className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/5 p-4 text-sm text-red-300">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              数据集为空，请先在前面的步骤中准备训练图片。
-            </div>
+            <WarnCard color="red">数据集为空，至少导入一张图片后才能训练。</WarnCard>
+          )}
+          {datasetCount > 0 && datasetCount < 12 && (
+            <WarnCard color={datasetCount < 6 ? "red" : "yellow"}>
+              当前只有 {datasetCount} 张图。实验能跑，但稳定训练建议至少 12 张，推荐 {recommendedTarget} 张左右。
+            </WarnCard>
           )}
 
-          {datasetCount > 0 && datasetCount < 6 && (
-            <div className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/5 p-4 text-sm text-red-300">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              数据集仅 {datasetCount} 张图，少于最低要求 6 张，训练效果可能很差。
-            </div>
-          )}
-
-          {datasetCount >= 6 && datasetCount < 12 && (
-            <div className="flex items-center gap-2 rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-4 text-sm text-yellow-300">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              数据集 {datasetCount} 张图，建议至少 12 张以获得较好效果。推荐目标: {recommendedTarget} 张。
-            </div>
-          )}
-
-          {datasetCount >= 12 && datasetCount < recommendedTarget && (
-            <div className="flex items-center gap-2 rounded-lg border border-blue-500/20 bg-blue-500/5 p-4 text-sm text-blue-300">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              当前 {datasetCount} 张图，推荐目标 {recommendedTarget} 张。可以开始训练，但增加数据量可提升稳定性。
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-6">
-            {/* Basic */}
-            <SectionCard title="基础设置">
-              <div className="space-y-3">
-                <FormGroup label="项目名 (输出文件名)">
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={projectName}
-                    onChange={(e) => setProjectName(e.target.value)}
-                  />
-                </FormGroup>
-                <FormGroup label="触发词">
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={triggerWord}
-                    readOnly
-                  />
-                </FormGroup>
-                <FormGroup label="训练分辨率">
-                  <select
-                    className="form-input"
-                    value={resolution}
-                    onChange={(e) => setResolution(e.target.value)}
-                  >
-                    <option value="512">512</option>
-                    <option value="768">768</option>
-                    <option value="1024">1024</option>
-                  </select>
-                </FormGroup>
-                <div className="grid grid-cols-2 gap-3">
-                  <FormGroup label="Epochs">
-                    <input
-                      type="number"
-                      className="form-input"
-                      value={epochs}
-                      onChange={(e) => setEpochs(Number(e.target.value))}
-                      min={1}
-                      max={100}
-                    />
-                  </FormGroup>
-                  <FormGroup label="Batch Size">
-                    <input
-                      type="number"
-                      className="form-input"
-                      value={batchSize}
-                      onChange={(e) => setBatchSize(Number(e.target.value))}
-                      min={1}
-                      max={16}
-                    />
-                  </FormGroup>
-                </div>
-              </div>
-            </SectionCard>
-
-            {/* Network */}
-            <SectionCard title="LoRA 网络设置">
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                  <FormGroup label="Network Dim">
-                    <input
-                      type="number"
-                      className="form-input"
-                      value={networkDim}
-                      onChange={(e) => setNetworkDim(Number(e.target.value))}
-                      min={1}
-                      max={256}
-                    />
-                  </FormGroup>
-                  <FormGroup label="Network Alpha">
-                    <input
-                      type="number"
-                      className="form-input"
-                      value={networkAlpha}
-                      onChange={(e) => setNetworkAlpha(Number(e.target.value))}
-                      min={1}
-                      max={256}
-                    />
-                  </FormGroup>
-                </div>
-                <FormGroup label="优化器">
-                  <select
-                    className="form-input"
-                    value={optimizerType}
-                    onChange={(e) => setOptimizerType(e.target.value)}
-                  >
-                    <option value="Prodigy">Prodigy (推荐)</option>
-                    <option value="Adafactor">Adafactor</option>
-                    <option value="AdamW8bit">AdamW8bit</option>
-                  </select>
-                </FormGroup>
-                <FormGroup label="学习率">
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={learningRate}
-                    onChange={(e) => setLearningRate(e.target.value)}
-                  />
-                </FormGroup>
-                <FormGroup label="LR 调度器">
-                  <select
-                    className="form-input"
-                    value={lrScheduler}
-                    onChange={(e) => setLrScheduler(e.target.value)}
-                  >
-                    <option value="cosine">Cosine</option>
-                    <option value="constant">Constant</option>
-                    <option value="cosine_with_restarts">
-                      Cosine with Restarts
+          <SectionCard title="基础设置">
+            <div className="space-y-3">
+              <FormGroup label="基础模型">
+                <select
+                  className="form-input text-xs"
+                  value={trainingForm.base_model ?? ""}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, base_model: event.target.value || null }))
+                  }
+                >
+                  {catalog?.txt2img_models.map((item) => (
+                    <option key={item.path} value={item.path}>
+                      {item.source === "configured" ? item.label : item.relative_path}
                     </option>
-                    <option value="polynomial">Polynomial</option>
-                  </select>
+                  ))}
+                </select>
+              </FormGroup>
+
+              <FormGroup label="输出目录">
+                <input
+                  type="text"
+                  className="form-input font-mono text-xs"
+                  value={trainingForm.output_dir ?? ""}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, output_dir: event.target.value }))
+                  }
+                />
+              </FormGroup>
+
+              <div className="grid grid-cols-2 gap-3">
+                <FormGroup label="分辨率">
+                  <input
+                    type="number"
+                    className="form-input text-xs"
+                    min={256}
+                    step={8}
+                    value={trainingForm.resolution}
+                    onChange={(event) =>
+                      setTrainingForm((current) => ({
+                        ...current,
+                        resolution: Number(event.target.value),
+                      }))
+                    }
+                  />
+                </FormGroup>
+                <FormGroup label="Epochs">
+                  <input
+                    type="number"
+                    className="form-input text-xs"
+                    min={1}
+                    max={1000}
+                    value={trainingForm.epochs}
+                    onChange={(event) =>
+                      setTrainingForm((current) => ({ ...current, epochs: Number(event.target.value) }))
+                    }
+                  />
+                </FormGroup>
+                <FormGroup label="Batch Size">
+                  <input
+                    type="number"
+                    className="form-input text-xs"
+                    min={1}
+                    max={32}
+                    value={trainingForm.batch_size}
+                    onChange={(event) =>
+                      setTrainingForm((current) => ({ ...current, batch_size: Number(event.target.value) }))
+                    }
+                  />
+                </FormGroup>
+                <FormGroup label="图片重复次数">
+                  <input
+                    type="number"
+                    className="form-input text-xs"
+                    min={1}
+                    max={100}
+                    value={trainingForm.num_repeats}
+                    onChange={(event) =>
+                      setTrainingForm((current) => ({ ...current, num_repeats: Number(event.target.value) }))
+                    }
+                  />
                 </FormGroup>
               </div>
-            </SectionCard>
-          </div>
+            </div>
+          </SectionCard>
+
+          <SectionCard title="LoRA 网络参数">
+            <div className="grid grid-cols-2 gap-3">
+              <FormGroup label="Network Dim">
+                <input
+                  type="number"
+                  className="form-input text-xs"
+                  min={1}
+                  max={256}
+                  value={trainingForm.network_dim}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, network_dim: Number(event.target.value) }))
+                  }
+                />
+              </FormGroup>
+              <FormGroup label="Network Alpha">
+                <input
+                  type="number"
+                  className="form-input text-xs"
+                  min={1}
+                  max={256}
+                  value={trainingForm.network_alpha}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, network_alpha: Number(event.target.value) }))
+                  }
+                />
+              </FormGroup>
+            </div>
+          </SectionCard>
+
+          <SectionCard title="优化器与学习率">
+            <div className="grid grid-cols-2 gap-3">
+              <FormGroup label="Optimizer">
+                <select
+                  className="form-input text-xs"
+                  value={trainingForm.optimizer_type}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, optimizer_type: event.target.value }))
+                  }
+                >
+                  <option value="Prodigy">Prodigy</option>
+                  <option value="AdamW8bit">AdamW8bit</option>
+                  <option value="Adafactor">Adafactor</option>
+                  <option value="AdamW">AdamW</option>
+                </select>
+              </FormGroup>
+              <FormGroup label="Learning Rate">
+                <input
+                  type="number"
+                  className="form-input text-xs"
+                  step={0.000001}
+                  value={trainingForm.learning_rate}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, learning_rate: Number(event.target.value) }))
+                  }
+                />
+              </FormGroup>
+              <FormGroup label="LR Scheduler">
+                <select
+                  className="form-input text-xs"
+                  value={trainingForm.lr_scheduler}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, lr_scheduler: event.target.value }))
+                  }
+                >
+                  <option value="cosine">cosine</option>
+                  <option value="constant">constant</option>
+                  <option value="constant_with_warmup">constant_with_warmup</option>
+                  <option value="cosine_with_restarts">cosine_with_restarts</option>
+                  <option value="polynomial">polynomial</option>
+                </select>
+              </FormGroup>
+              <FormGroup label="Warmup Steps">
+                <input
+                  type="number"
+                  className="form-input text-xs"
+                  min={0}
+                  value={trainingForm.lr_warmup_steps}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, lr_warmup_steps: Number(event.target.value) }))
+                  }
+                />
+              </FormGroup>
+              <FormGroup label="保存间隔（epoch）">
+                <input
+                  type="number"
+                  className="form-input text-xs"
+                  min={1}
+                  max={100}
+                  value={trainingForm.save_every_n_epochs}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({
+                      ...current,
+                      save_every_n_epochs: Number(event.target.value),
+                    }))
+                  }
+                />
+              </FormGroup>
+              <FormGroup label="Seed">
+                <input
+                  type="number"
+                  className="form-input text-xs"
+                  value={trainingForm.seed}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, seed: Number(event.target.value) }))
+                  }
+                />
+              </FormGroup>
+            </div>
+          </SectionCard>
+
+          <SectionCard title="高级训练参数">
+            <div className="grid grid-cols-2 gap-3">
+              <FormGroup label="Clip Skip">
+                <input
+                  type="number"
+                  className="form-input text-xs"
+                  min={0}
+                  max={12}
+                  value={trainingForm.clip_skip}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, clip_skip: Number(event.target.value) }))
+                  }
+                />
+              </FormGroup>
+              <FormGroup label="Max Token Length">
+                <input
+                  type="number"
+                  className="form-input text-xs"
+                  min={75}
+                  max={225}
+                  step={75}
+                  value={trainingForm.max_token_length}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, max_token_length: Number(event.target.value) }))
+                  }
+                />
+              </FormGroup>
+              <FormGroup label="Min SNR Gamma">
+                <input
+                  type="number"
+                  className="form-input text-xs"
+                  min={0}
+                  max={20}
+                  step={0.5}
+                  value={trainingForm.min_snr_gamma}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, min_snr_gamma: Number(event.target.value) }))
+                  }
+                />
+              </FormGroup>
+              <FormGroup label="Noise Offset">
+                <input
+                  type="number"
+                  className="form-input text-xs"
+                  min={0}
+                  max={1}
+                  step={0.001}
+                  value={trainingForm.noise_offset}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, noise_offset: Number(event.target.value) }))
+                  }
+                />
+              </FormGroup>
+              <FormGroup label="Keep Tokens">
+                <input
+                  type="number"
+                  className="form-input text-xs"
+                  min={0}
+                  max={10}
+                  value={trainingForm.keep_tokens}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, keep_tokens: Number(event.target.value) }))
+                  }
+                />
+              </FormGroup>
+              <FormGroup label="Mixed Precision">
+                <select
+                  className="form-input text-xs"
+                  value={trainingForm.mixed_precision}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({
+                      ...current,
+                      mixed_precision: event.target.value as "no" | "fp16" | "bf16",
+                    }))
+                  }
+                >
+                  <option value="bf16">bf16</option>
+                  <option value="fp16">fp16</option>
+                  <option value="no">no</option>
+                </select>
+              </FormGroup>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 text-xs text-zinc-400">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={trainingForm.shuffle_caption}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, shuffle_caption: event.target.checked }))
+                  }
+                />
+                Shuffle Caption
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={trainingForm.train_unet_only}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, train_unet_only: event.target.checked }))
+                  }
+                />
+                仅训练 U-Net
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={trainingForm.cache_latents}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, cache_latents: event.target.checked }))
+                  }
+                />
+                Cache Latents
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={trainingForm.cache_latents_to_disk}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, cache_latents_to_disk: event.target.checked }))
+                  }
+                />
+                Cache Latents to Disk
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={trainingForm.cache_text_encoder_outputs}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({
+                      ...current,
+                      cache_text_encoder_outputs: event.target.checked,
+                    }))
+                  }
+                />
+                Cache Text Encoder
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={trainingForm.cache_text_encoder_outputs_to_disk}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({
+                      ...current,
+                      cache_text_encoder_outputs_to_disk: event.target.checked,
+                    }))
+                  }
+                />
+                Cache TE to Disk
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={trainingForm.gradient_checkpointing}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({
+                      ...current,
+                      gradient_checkpointing: event.target.checked,
+                    }))
+                  }
+                />
+                Gradient Checkpointing
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={trainingForm.sdpa}
+                  onChange={(event) =>
+                    setTrainingForm((current) => ({ ...current, sdpa: event.target.checked }))
+                  }
+                />
+                SDPA
+              </label>
+            </div>
+          </SectionCard>
 
           <PrimaryButton
-            disabled={datasetCount === 0}
+            loading={isStartingTraining}
+            disabled={datasetCount === 0 || isRunning}
             onClick={() => void startTraining()}
             className="w-full"
           >
             <Play className="h-4 w-4" />
-            开始训练
+            {isRunning ? "训练进行中" : "启动训练"}
           </PrimaryButton>
         </div>
-      </div>
-    );
-  }
 
-  /* ── Training in progress / done ──────────────────── */
-  return (
-    <div className="flex-1 overflow-y-auto p-8">
-      <div className="mx-auto max-w-4xl space-y-6">
-        <h2 className="text-lg font-semibold text-zinc-100">
-          {phase === "done" ? "训练完成" : "训练进行中..."}
-        </h2>
+        <div className="space-y-6">
+          <div className="grid grid-cols-4 gap-3">
+            <StatCard
+              label="状态"
+              value={
+                status === "running"
+                  ? "运行中"
+                  : status === "starting"
+                    ? "启动中"
+                    : status === "succeeded"
+                      ? "已完成"
+                      : status === "failed"
+                        ? "失败"
+                        : "空闲"
+              }
+              color={
+                status === "succeeded"
+                  ? "text-emerald-400"
+                  : status === "failed"
+                    ? "text-red-400"
+                    : status === "running" || status === "starting"
+                      ? "text-indigo-400"
+                      : "text-zinc-300"
+              }
+            />
+            <StatCard label="数据集" value={`${datasetCount} 张`} color="text-zinc-200" />
+            <StatCard label="输出文件" value={`${trainingStatus?.produced_files.length ?? 0}`} color="text-zinc-200" />
+            <StatCard label="项目" value={selectedProject.slug} color="text-indigo-400" mono />
+          </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-4 gap-3">
-          <StatCard
-            label="状态"
-            value={phase === "done" ? "已完成" : "训练中"}
-            color={phase === "done" ? "text-emerald-400" : "text-indigo-400"}
-          />
-          <StatCard
-            label="Epoch"
-            value={`${currentEpoch}/${epochs}`}
-            color="text-zinc-200"
-          />
-          <StatCard
-            label="Step"
-            value={`${currentStep}/${totalSteps}`}
-            color="text-zinc-200"
-          />
-          <StatCard
-            label="Loss"
-            value={
-              lossHistory.length > 0
-                ? lossHistory[lossHistory.length - 1].toFixed(4)
-                : "–"
-            }
-            color="text-zinc-200"
-          />
-        </div>
-
-        {/* Loss chart */}
-        {lossHistory.length > 1 && (
-          <SectionCard title="Loss 曲线">
-            <div className="h-40">
-              <LossChart data={lossHistory} />
+          <SectionCard
+            title="训练状态"
+            subtitle={trainingStatus?.message ?? "还没有启动训练。"}
+            action={<Terminal className="h-4 w-4 text-zinc-600" />}
+          >
+            <div className="space-y-4">
+              {trainingStatus?.output_dir && (
+                <InfoRow label="输出目录" value={trainingStatus.output_dir} />
+              )}
+              {trainingStatus?.dataset_config_path && (
+                <InfoRow label="Dataset Config" value={trainingStatus.dataset_config_path} />
+              )}
+              {trainingStatus?.log_path && <InfoRow label="日志文件" value={trainingStatus.log_path} />}
+              {trainingStatus?.command.length ? (
+                <div className="rounded-md border border-zinc-800 bg-zinc-950 p-3 font-mono text-[11px] text-zinc-400">
+                  {trainingStatus.command.join(" ")}
+                </div>
+              ) : (
+                <p className="text-sm text-zinc-500">启动后这里会显示执行命令。</p>
+              )}
             </div>
           </SectionCard>
-        )}
 
-        {/* Terminal log */}
-        <SectionCard
-          title="训练日志"
-          action={
-            <Terminal className="h-4 w-4 text-zinc-600" />
-          }
-        >
-          <div className="max-h-60 overflow-y-auto rounded-md bg-zinc-950 p-3 font-mono text-xs leading-relaxed text-zinc-400">
-            {logs.map((line, i) => (
-              <div key={i}>{line}</div>
-            ))}
-          </div>
-        </SectionCard>
+          <SectionCard title="日志">
+            <div className="max-h-72 overflow-y-auto rounded-md bg-zinc-950 p-3 font-mono text-xs leading-relaxed text-zinc-400">
+              {trainingStatus?.latest_log_lines.length ? (
+                trainingStatus.latest_log_lines.map((line, index) => <div key={`${line}-${index}`}>{line}</div>)
+              ) : (
+                <div>还没有日志输出。</div>
+              )}
+            </div>
+          </SectionCard>
+
+          <SectionCard title="训练产物">
+            {trainingStatus?.produced_files.length ? (
+              <div className="space-y-2">
+                {trainingStatus.produced_files.map((file) => (
+                  <div
+                    key={file}
+                    className="flex items-center gap-2 rounded-md border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-sm text-zinc-300"
+                  >
+                    <FolderOpen className="h-4 w-4 text-indigo-400" />
+                    <span className="break-all font-mono text-xs">{file}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-zinc-500">训练完成后会在这里列出导出的 LoRA 文件。</p>
+            )}
+
+            {status === "succeeded" && (
+              <button
+                type="button"
+                onClick={() => setActiveView("completed")}
+                className="mt-4 rounded-md border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:bg-zinc-800"
+              >
+                查看完成页
+              </button>
+            )}
+          </SectionCard>
+        </div>
       </div>
     </div>
   );
 }
 
-/* ── Sub components ─────────────────────────────────── */
+function WarnCard({
+  children,
+  color,
+}: {
+  children: ReactNode;
+  color: "red" | "yellow";
+}) {
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-2 rounded-lg p-4 text-sm",
+        color === "red"
+          ? "border border-red-500/20 bg-red-500/5 text-red-300"
+          : "border border-yellow-500/20 bg-yellow-500/5 text-yellow-300",
+      )}
+    >
+      <AlertCircle className="h-4 w-4 shrink-0" />
+      {children}
+    </div>
+  );
+}
 
 function StatCard({
   label,
   value,
   color,
+  mono,
 }: {
   label: string;
   value: string;
   color: string;
+  mono?: boolean;
 }) {
   return (
     <div className="rounded-lg border border-zinc-800/60 bg-zinc-900/50 p-4">
-      <div className="text-[10px] uppercase tracking-wider text-zinc-600">
-        {label}
-      </div>
-      <div className={cn("mt-1 text-lg font-semibold", color)}>{value}</div>
+      <div className="text-[10px] uppercase tracking-wider text-zinc-600">{label}</div>
+      <div className={cn("mt-1 text-lg font-semibold", color, mono && "font-mono text-sm")}>{value}</div>
     </div>
   );
 }
 
-function LossChart({ data }: { data: number[] }) {
-  if (data.length < 2) return null;
-  const max = Math.max(...data);
-  const min = Math.min(...data);
-  const range = max - min || 1;
-
-  const points = data
-    .map((v, i) => {
-      const x = (i / (data.length - 1)) * 100;
-      const y = 100 - ((v - min) / range) * 100;
-      return `${x},${y}`;
-    })
-    .join(" ");
-
+function InfoRow({ label, value }: { label: string; value: string }) {
   return (
-    <svg
-      className="h-full w-full overflow-visible"
-      preserveAspectRatio="none"
-      viewBox="0 0 100 100"
-    >
-      <polyline
-        points={points}
-        fill="none"
-        stroke="#6366f1"
-        strokeWidth="2"
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
+    <div className="rounded-md border border-zinc-800 bg-zinc-950/70 px-3 py-2">
+      <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-600">{label}</div>
+      <div className="break-all font-mono text-[11px] text-zinc-300">{value}</div>
+    </div>
   );
-}
-
-function sleep(ms: number) {
-  return new Promise((r) => setTimeout(r, ms));
 }

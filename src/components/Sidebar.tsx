@@ -6,7 +6,7 @@ import { NavButton } from "./ui";
 const navItems: { key: ViewState; icon: ReactNode; label: string }[] = [
   { key: "reference", icon: <ImageIcon />, label: "参考图" },
   { key: "generation", icon: <Wand2 />, label: "生成" },
-  { key: "dataset", icon: <Tags />, label: "数据集" },
+  { key: "dataset", icon: <Tags />, label: "打标" },
   { key: "training", icon: <Activity />, label: "训练" },
 ];
 
@@ -28,3 +28,4 @@ export default function Sidebar({ store }: { store: StudioStore }) {
     </aside>
   );
 }
+

@@ -25,6 +25,10 @@ def load_settings() -> StudioSettings:
         settings = StudioSettings()
         save_settings(settings)
         return settings
+    if payload.get("generator_backend") == "qwen_image_edit_2511":
+        payload["generator_backend"] = "local_image_pipelines"
+    if payload.get("qwen_caption_model_id") == "Qwen/Qwen2.5-VL-7B-Instruct":
+        payload["qwen_caption_model_id"] = "Qwen/Qwen3.5-4B"
     return StudioSettings(**payload)
 
 
@@ -36,10 +40,17 @@ def save_settings(settings: StudioSettings) -> StudioSettings:
     for path_value in (
         saved.projects_root,
         saved.models_root,
+        saved.txt2img_models_root,
+        saved.loras_root,
+        saved.embeddings_root,
+        saved.qwen_edit_models_root,
+        saved.qwen_caption_models_root,
+        saved.training_output_root,
         saved.cache_root,
         saved.logs_root,
         saved.huggingface_cache_root,
         saved.torch_cache_root,
+        saved.llama_cpp_root,
     ):
         Path(path_value).mkdir(parents=True, exist_ok=True)
     _write_json(config.SETTINGS_FILE, saved.model_dump(mode="json"))

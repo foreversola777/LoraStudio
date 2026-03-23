@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from typing import Iterable
@@ -8,20 +9,58 @@ from PIL import Image
 
 from ..storage import load_settings
 from .guidance import view_templates
+from .model_catalog import resolve_model_reference
+
+logger = logging.getLogger(__name__)
+
+_GGUF_SUFFIX = ".gguf"
+_SAFETENSORS_SUFFIX = ".safetensors"
+
+
+def _is_single_file(path_str: str) -> bool:
+    p = Path(path_str)
+    return p.is_file() and p.suffix.lower() in {_GGUF_SUFFIX, _SAFETENSORS_SUFFIX}
 
 
 class QwenImageEditService:
     """
-    Real deployment target for Qwen/Qwen-Image-Edit-2511.
-    This is prepared for the official Diffusers usage path.
+    Qwen/Qwen-Image-Edit-2511 pipeline.
+
+    Supports three loading modes:
+    1. Standard diffusers directory  → from_pretrained directly
+    2. FP8 single .safetensors file  → QwenImageTransformer2DModel.from_single_file
+    3. GGUF single .gguf file        → QwenImageTransformer2DModel.from_single_file + GGUFQuantizationConfig
+
+    In all cases uses enable_model_cpu_offload() to stay within 24 GB VRAM.
     """
 
     def __init__(self) -> None:
         self.pipeline = None
         self.loaded_model_id: str | None = None
 
+    def _load_transformer_from_single_file(self, file_path: str, base_model_id: str, cache_dir: str) -> object:
+        """Load transformer weights from a single FP8/GGUF file."""
+        import torch
+        from diffusers import QwenImageTransformer2DModel
+
+        suffix = Path(file_path).suffix.lower()
+        load_kwargs: dict[str, object] = {
+            "config": base_model_id,
+            "subfolder": "transformer",
+            "torch_dtype": torch.bfloat16,
+            "cache_dir": cache_dir,
+        }
+
+        if suffix == _GGUF_SUFFIX:
+            from diffusers import GGUFQuantizationConfig
+            load_kwargs["quantization_config"] = GGUFQuantizationConfig(compute_dtype=torch.bfloat16)
+
+        logger.info("Loading Qwen Edit transformer from single file: %s", file_path)
+        return QwenImageTransformer2DModel.from_single_file(file_path, **load_kwargs)
+
     def _ensure_pipeline(self, model_id: str, cache_dir: str) -> None:
-        if self.pipeline is not None and self.loaded_model_id == model_id:
+        resolved_model = resolve_model_reference(model_id)
+        if self.pipeline is not None and self.loaded_model_id == resolved_model:
             return
 
         os.environ.setdefault("HF_HOME", cache_dir)
@@ -31,20 +70,39 @@ class QwenImageEditService:
         import torch
         from diffusers import QwenImageEditPlusPipeline
 
-        self.pipeline = QwenImageEditPlusPipeline.from_pretrained(
-            model_id,
-            torch_dtype=torch.bfloat16,
-            cache_dir=cache_dir,
-        )
-        self.pipeline.to("cuda")
+        settings = load_settings()
+        base_model_id = settings.qwen_image_model_id
+
+        if _is_single_file(resolved_model):
+            # FP8 / GGUF single file: load transformer separately, rest from base model
+            transformer = self._load_transformer_from_single_file(resolved_model, base_model_id, cache_dir)
+            resolved_base = resolve_model_reference(base_model_id)
+            self.pipeline = QwenImageEditPlusPipeline.from_pretrained(
+                resolved_base,
+                transformer=transformer,
+                torch_dtype=torch.bfloat16,
+                cache_dir=cache_dir,
+                local_files_only=Path(resolved_base).exists(),
+            )
+        else:
+            # Standard diffusers directory or HF model ID
+            self.pipeline = QwenImageEditPlusPipeline.from_pretrained(
+                resolved_model,
+                torch_dtype=torch.bfloat16,
+                cache_dir=cache_dir,
+                local_files_only=Path(resolved_model).exists(),
+            )
+
+        self.pipeline.enable_model_cpu_offload()
         self.pipeline.set_progress_bar_config(disable=None)
-        self.loaded_model_id = model_id
+        self.loaded_model_id = resolved_model
 
     def generate_views(
         self,
         reference_paths: Iterable[Path],
         output_dir: Path,
         *,
+        model_id: str | None = None,
         true_cfg_scale: float = 4.0,
         num_inference_steps: int = 40,
         guidance_scale: float = 1.0,
@@ -52,7 +110,8 @@ class QwenImageEditService:
         template_ids: list[str] | None = None,
     ) -> list[Path]:
         settings = load_settings()
-        self._ensure_pipeline(settings.qwen_image_model_id, settings.huggingface_cache_root)
+        selected_model = model_id or settings.qwen_image_model_id
+        self._ensure_pipeline(selected_model, settings.huggingface_cache_root)
 
         if self.pipeline is None:
             raise RuntimeError("Qwen image pipeline failed to load.")

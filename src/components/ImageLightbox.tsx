@@ -72,8 +72,9 @@ export default function ImageLightbox({
       <img
         src={current.url}
         alt={current.name}
-        className="max-h-[90vh] max-w-[90vw] rounded-lg object-contain"
+        className="max-h-[85vh] max-w-[85vw] rounded-lg object-contain shadow-2xl"
         onClick={(e) => e.stopPropagation()}
+        style={{ minWidth: "40vw", minHeight: "40vh" }}
       />
 
       {/* Next */}
