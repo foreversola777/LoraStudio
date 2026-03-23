@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import faulthandler
 import logging
+import sys
 import threading
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -42,6 +43,15 @@ def _logger_has_handler(target: logging.Logger, log_path: Path) -> bool:
     return False
 
 
+def _logger_has_console_handler(target: logging.Logger) -> bool:
+    for handler in target.handlers:
+        if isinstance(handler, logging.StreamHandler) and getattr(handler, "baseFilename", None) is None:
+            stream = getattr(handler, "stream", None)
+            if stream in (sys.stdout, sys.stderr, None):
+                return True
+    return False
+
+
 def _build_file_handler(log_path: Path) -> RotatingFileHandler:
     handler = RotatingFileHandler(
         log_path,
@@ -49,6 +59,13 @@ def _build_file_handler(log_path: Path) -> RotatingFileHandler:
         backupCount=_BACKUP_COUNT,
         encoding="utf-8",
     )
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(logging.Formatter(_LOG_FORMAT, datefmt=_DATE_FORMAT))
+    return handler
+
+
+def _build_console_handler() -> logging.StreamHandler:
+    handler = logging.StreamHandler()
     handler.setLevel(logging.INFO)
     handler.setFormatter(logging.Formatter(_LOG_FORMAT, datefmt=_DATE_FORMAT))
     return handler
@@ -88,12 +105,15 @@ def configure_logging(logs_root: str | Path | None = None) -> Path:
 
     with _CONFIG_LOCK:
         file_handler = _build_file_handler(log_path)
+        console_handler = _build_console_handler()
 
         root_logger = logging.getLogger()
         if root_logger.level == logging.NOTSET or root_logger.level > logging.INFO:
             root_logger.setLevel(logging.INFO)
         if not _logger_has_handler(root_logger, log_path):
             root_logger.addHandler(file_handler)
+        if not _logger_has_console_handler(root_logger):
+            root_logger.addHandler(console_handler)
 
         for logger_name in ("uvicorn.error", "uvicorn.access"):
             target = logging.getLogger(logger_name)

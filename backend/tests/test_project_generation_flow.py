@@ -48,6 +48,7 @@ class TestRunProjectGeneration:
             true_cfg_scale=2.5,
             num_inference_steps=20,
             guidance_scale=1.0,
+            seed=123,
             negative_prompt="bad quality",
             template_ids=["front_full_body"],
         )
@@ -70,8 +71,38 @@ class TestRunProjectGeneration:
             assert call_kwargs["qwen_edit_lora_scale"] == 0.8
             assert call_kwargs["true_cfg_scale"] == 2.5
             assert call_kwargs["num_inference_steps"] == 20
+            assert call_kwargs["seed"] == 123
             assert call_kwargs["negative_prompt"] == "bad quality"
             assert call_kwargs["template_ids"] == ["front_full_body"]
+
+    def test_passes_multiple_qwen_edit_loras_to_service(self, fake_project, tmp_studio):
+        from backend.app.services.project_workspace import run_project_generation
+        from backend.app.schemas import GenerateViewsRequest, ProjectRecord, QwenEditLoraConfig
+
+        request = GenerateViewsRequest(
+            qwen_model_id="test-model",
+            qwen_edit_loras=[
+                QwenEditLoraConfig(path="lightning-8steps.safetensors", scale=0.9),
+                QwenEditLoraConfig(path="multiple-angles-lora.safetensors", scale=0.9),
+            ],
+            template_ids=["left_side_full_body"],
+        )
+
+        mock_service = MagicMock()
+
+        with patch("backend.app.services.project_workspace.get_project") as mock_get, \
+             patch("backend.app.services.project_workspace.qwen_image_edit_service", mock_service), \
+             patch("backend.app.services.project_workspace._workspace") as mock_ws:
+
+            mock_get.return_value = ProjectRecord(**fake_project)
+            mock_ws.return_value = MagicMock()
+
+            run_project_generation("test-project", request)
+
+            call_kwargs = mock_service.generate_views.call_args.kwargs
+            assert len(call_kwargs["qwen_edit_loras"]) == 2
+            assert call_kwargs["qwen_edit_loras"][0].path == "lightning-8steps.safetensors"
+            assert call_kwargs["qwen_edit_loras"][1].path == "multiple-angles-lora.safetensors"
 
     def test_reference_paths_are_sorted_images_only(self, fake_project, tmp_studio):
         """Only image files should be passed; non-image files should be skipped."""

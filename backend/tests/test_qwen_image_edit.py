@@ -259,6 +259,69 @@ class TestLightningCfgOverride:
             assert pipeline_call.kwargs["num_inference_steps"] == 8
             assert pipeline_call.kwargs["guidance_scale"] == 1.0
 
+    def test_multiple_loras_support_lightning_and_multi_angles_together(self, tmp_path):
+        mod = _import_module()
+        service = mod.QwenImageEditService()
+
+        from PIL import Image
+        from backend.app.schemas import QwenEditLoraConfig
+
+        ref = tmp_path / "ref.png"
+        Image.new("RGB", (64, 64), "red").save(ref)
+        output_dir = tmp_path / "output"
+
+        mock_pipeline = MagicMock()
+        mock_pipeline.return_value.images = [MagicMock()]
+        service.pipeline = mock_pipeline
+        service.loaded_model_id = "already_loaded"
+
+        with patch.object(service, "_ensure_pipeline"), \
+             patch.object(service, "_configure_runtime_scheduler") as mock_scheduler, \
+             patch.object(service, "_clear_runtime_adapters"), \
+             patch.object(service, "_apply_qwen_edit_loras") as mock_apply_multi, \
+             patch.object(service, "_apply_qwen_edit_lora") as mock_apply_single, \
+             patch.object(service, "_release_runtime_memory"), \
+             patch.object(mod, "view_templates") as mock_templates, \
+             patch.object(mod, "load_settings") as mock_settings:
+
+            mock_settings.return_value = MagicMock(
+                qwen_image_model_id="Qwen/Qwen-Image-Edit-2511",
+                huggingface_cache_root=str(tmp_path / "cache"),
+            )
+            mock_template = MagicMock()
+            mock_template.id = "left_side_full_body"
+            mock_template.category = "core"
+            mock_template.prompt = "left side full body"
+            mock_templates.return_value = [mock_template]
+
+            service.generate_views(
+                [ref],
+                output_dir,
+                model_id="Qwen/Qwen-Image-Edit-2511",
+                qwen_edit_loras=[
+                    QwenEditLoraConfig(
+                        path="Qwen-Image-Edit-2511-Lightning-8steps-V1.0-fp32.safetensors",
+                        scale=0.9,
+                    ),
+                    QwenEditLoraConfig(
+                        path="qwen-image-edit-2511-multiple-angles-lora.safetensors",
+                        scale=0.9,
+                    ),
+                ],
+                true_cfg_scale=3.5,
+                num_inference_steps=28,
+                guidance_scale=7.0,
+            )
+
+            mock_apply_multi.assert_called_once()
+            mock_apply_single.assert_not_called()
+            mock_scheduler.assert_called_once_with(True)
+            pipeline_call = mock_pipeline.call_args
+            assert pipeline_call.kwargs["prompt"].startswith("<sks>")
+            assert pipeline_call.kwargs["true_cfg_scale"] == 1.0
+            assert pipeline_call.kwargs["num_inference_steps"] == 8
+            assert pipeline_call.kwargs["guidance_scale"] == 1.0
+
 
 # ---------------------------------------------------------------------------
 # _ensure_pipeline: ignore_patterns for single-file models
@@ -635,14 +698,16 @@ class TestRuntimeLoraPreparation:
 # ---------------------------------------------------------------------------
 
 class TestCameraPrompt:
-    def test_non_multi_angles_uses_plain_prompt(self):
+    def test_non_multi_angles_adds_camera_and_edit_instruction(self):
         mod = _import_module()
         service = mod.QwenImageEditService()
         template = MagicMock()
         template.id = "front_full_body"
         template.prompt = "front full body pose"
         result = service._build_prompt(template, "style-lora.safetensors")
-        assert result == "front full body pose"
+        assert result.startswith("front view")
+        assert "front full body pose" in result
+        assert "Treat this as an edit instruction" in result
 
     def test_multi_angles_injects_camera_token(self):
         mod = _import_module()
@@ -671,6 +736,23 @@ class TestCameraPrompt:
         )
         assert "back view" in result
 
+    def test_multi_angles_list_injects_camera_token(self):
+        mod = _import_module()
+        service = mod.QwenImageEditService()
+        template = MagicMock()
+        template.id = "left_side_full_body"
+        template.prompt = "left side full body pose"
+
+        from backend.app.schemas import QwenEditLoraConfig
+
+        result = service._build_prompt(
+            template,
+            [QwenEditLoraConfig(path="qwen-image-edit-2511-multiple-angles-lora.safetensors", scale=0.9)],
+        )
+        assert result.startswith("<sks>")
+        assert "left side view" in result
+        assert "left side full body pose" in result
+
 
 # ---------------------------------------------------------------------------
 # Default parameter sanity checks
@@ -686,6 +768,7 @@ class TestSchemaDefaults:
         assert req.true_cfg_scale < 4.0
         # guidance_scale should be 1.0 (standard for Qwen Edit)
         assert req.guidance_scale == 1.0
+        assert req.seed == -1
 
     def test_generate_views_request_negative_prompt_not_empty(self):
         from backend.app.schemas import GenerateViewsRequest
@@ -826,9 +909,128 @@ class TestGenerationDiagnostics:
                 service.generate_views([ref], tmp_path / "out", template_ids=["action_pose"])
 
         assert "Starting Qwen Edit generation" in caplog.text
+        assert "Qwen Edit template request:" in caplog.text
         assert "Qwen Edit generation failed for template=action_pose" in caplog.text
         assert "Qwen Edit batch generation failed" in caplog.text
         assert mock_release.call_count >= 2
+
+    def test_logs_prompt_and_runtime_config(self, tmp_path, caplog):
+        mod = _import_module()
+        service = mod.QwenImageEditService()
+
+        from PIL import Image
+        ref = tmp_path / "ref.png"
+        Image.new("RGB", (64, 64), "blue").save(ref)
+
+        mock_pipeline = MagicMock()
+        mock_pipeline.return_value.images = [MagicMock()]
+        service.pipeline = mock_pipeline
+        service.loaded_model_id = "loaded"
+
+        template = MagicMock(id="left_side_full_body", category="core", prompt="left side full body pose")
+
+        with patch.object(service, "_ensure_pipeline"), \
+             patch.object(service, "_configure_runtime_scheduler"), \
+             patch.object(service, "_clear_runtime_adapters"), \
+             patch.object(service, "_apply_qwen_edit_lora"), \
+             patch.object(service, "_release_runtime_memory"), \
+             patch.object(mod, "view_templates", return_value=[template]), \
+             patch.object(mod, "load_settings") as mock_settings, \
+             caplog.at_level(logging.INFO):
+            mock_settings.return_value = MagicMock(
+                qwen_image_model_id="model",
+                huggingface_cache_root=str(tmp_path),
+            )
+
+            service.generate_views(
+                [ref],
+                tmp_path / "out",
+                negative_prompt="busy background",
+                template_ids=["left_side_full_body"],
+            )
+
+        assert "Qwen Edit batch config:" in caplog.text
+        assert "\"template_id\": \"left_side_full_body\"" in caplog.text
+        assert "\"negative_prompt\": \"busy background\"" in caplog.text
+        assert "left side view eye-level shot wide shot" in caplog.text
+        assert "front-facing torso" in caplog.text
+        assert "Angle-sensitive Qwen Edit templates are running without Multiple-Angles LoRA" in caplog.text
+
+
+class TestSeedBehavior:
+    def test_fixed_seed_derives_stable_template_seed(self, tmp_path):
+        mod = _import_module()
+        service = mod.QwenImageEditService()
+
+        from PIL import Image
+        ref = tmp_path / "ref.png"
+        Image.new("RGB", (64, 64), "blue").save(ref)
+
+        mock_pipeline = MagicMock()
+        mock_pipeline.return_value.images = [MagicMock()]
+        service.pipeline = mock_pipeline
+        service.loaded_model_id = "loaded"
+
+        template = MagicMock(id="front_full_body", category="core", prompt="pose")
+
+        with patch.object(service, "_ensure_pipeline"), \
+             patch.object(service, "_clear_runtime_adapters"), \
+             patch.object(service, "_apply_qwen_edit_lora"), \
+             patch.object(mod, "view_templates", return_value=[template]), \
+             patch.object(mod, "load_settings") as mock_settings, \
+             patch("torch.manual_seed", side_effect=lambda value: f"generator-{value}") as mock_manual_seed:
+            mock_settings.return_value = MagicMock(
+                qwen_image_model_id="model",
+                huggingface_cache_root=str(tmp_path),
+            )
+
+            service.generate_views(
+                [ref],
+                tmp_path / "out",
+                template_ids=["front_full_body"],
+                seed=12345,
+            )
+
+        expected_seed = mod._template_seed(12345, "front_full_body")
+        mock_manual_seed.assert_called_once_with(expected_seed)
+        assert mock_pipeline.call_args.kwargs["generator"] == f"generator-{expected_seed}"
+
+    def test_random_seed_resolves_batch_seed_then_derives_template_seed(self, tmp_path):
+        mod = _import_module()
+        service = mod.QwenImageEditService()
+
+        from PIL import Image
+        ref = tmp_path / "ref.png"
+        Image.new("RGB", (64, 64), "blue").save(ref)
+
+        mock_pipeline = MagicMock()
+        mock_pipeline.return_value.images = [MagicMock()]
+        service.pipeline = mock_pipeline
+        service.loaded_model_id = "loaded"
+
+        template = MagicMock(id="front_full_body", category="core", prompt="pose")
+
+        with patch.object(service, "_ensure_pipeline"), \
+             patch.object(service, "_clear_runtime_adapters"), \
+             patch.object(service, "_apply_qwen_edit_lora"), \
+             patch.object(mod, "view_templates", return_value=[template]), \
+             patch.object(mod, "load_settings") as mock_settings, \
+             patch.object(mod.random, "randint", return_value=777), \
+             patch("torch.manual_seed", side_effect=lambda value: f"generator-{value}") as mock_manual_seed:
+            mock_settings.return_value = MagicMock(
+                qwen_image_model_id="model",
+                huggingface_cache_root=str(tmp_path),
+            )
+
+            service.generate_views(
+                [ref],
+                tmp_path / "out",
+                template_ids=["front_full_body"],
+                seed=-1,
+            )
+
+        expected_seed = mod._template_seed(777, "front_full_body")
+        mock_manual_seed.assert_called_once_with(expected_seed)
 
 
 class TestPipelineSwitching:

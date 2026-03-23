@@ -10,6 +10,7 @@ import {
   type ModelCatalog,
   type ProjectRecord,
   type ProjectWorkspace,
+  type QwenEditLoraConfig,
   type SetupStatus,
   type StudioSettings,
   type TrainingStartRequest,
@@ -28,6 +29,7 @@ const emptyDraft = { name: "", triggerWord: "", summary: "", notes: "" };
 
 const defaultGenerationForm: GenerateViewsRequest = {
   qwen_model_id: null,
+  qwen_edit_loras: [],
   qwen_edit_lora_path: null,
   qwen_edit_lora_scale: 0.9,
   negative_prompt:
@@ -35,6 +37,7 @@ const defaultGenerationForm: GenerateViewsRequest = {
   num_inference_steps: 28,
   guidance_scale: 1,
   true_cfg_scale: 3.5,
+  seed: -1,
 };
 
 const defaultReferenceForm: GenerateReferenceRequest = {
@@ -132,18 +135,18 @@ function findPreferredQwenEditModel(catalog: ModelCatalog | null, settings: Stud
   return configuredModel ?? catalog.qwen_edit_models[0]?.path ?? null;
 }
 
-function findPreferredQwenEditLora(catalog: ModelCatalog | null) {
+function findPreferredQwenEditLoras(catalog: ModelCatalog | null): QwenEditLoraConfig[] {
   if (!catalog) {
-    return null;
+    return [];
   }
   const official8Step = catalog.qwen_edit_loras.find((item) =>
     /qwen-image-edit-2511-lightning-8steps/i.test(item.path),
   );
   if (official8Step) {
-    return official8Step.path;
+    return [{ path: official8Step.path, scale: 0.9 }];
   }
   const lightning = catalog.qwen_edit_loras.find((item) => /lightning/i.test(item.path));
-  return lightning?.path ?? null;
+  return lightning ? [{ path: lightning.path, scale: 0.9 }] : [];
 }
 
 export function useStudio() {
@@ -283,15 +286,15 @@ export function useStudio() {
     }
 
     const preferredQwenEditModel = findPreferredQwenEditModel(catalog, settings);
-    const preferredQwenEditLora = findPreferredQwenEditLora(catalog);
+    const preferredQwenEditLoras = findPreferredQwenEditLoras(catalog);
 
     setGenerationForm((current) =>
-      current.qwen_model_id || current.qwen_edit_lora_path
+      current.qwen_model_id || (current.qwen_edit_loras ?? []).length > 0 || current.qwen_edit_lora_path
         ? current
         : {
             ...current,
             qwen_model_id: preferredQwenEditModel,
-            qwen_edit_lora_path: preferredQwenEditLora,
+            qwen_edit_loras: preferredQwenEditLoras,
           },
     );
     setReferenceGenForm((current) =>

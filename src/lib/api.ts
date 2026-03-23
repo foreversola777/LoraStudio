@@ -140,13 +140,20 @@ export interface CreateProjectRequest {
 
 export interface GenerateViewsRequest {
   qwen_model_id?: string | null;
+  qwen_edit_loras?: QwenEditLoraConfig[];
   qwen_edit_lora_path?: string | null;
   qwen_edit_lora_scale: number;
   negative_prompt: string;
   num_inference_steps: number;
   guidance_scale: number;
   true_cfg_scale: number;
+  seed: number;
   template_ids?: string[];
+}
+
+export interface QwenEditLoraConfig {
+  path: string;
+  scale: number;
 }
 
 export interface LoraConfig {

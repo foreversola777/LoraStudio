@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import contextlib
 import gc
+import hashlib
+import json
 import logging
 import math
 import os
+import random
 import re
 import threading
 import time
@@ -13,7 +16,7 @@ from typing import Iterable
 
 from PIL import Image
 
-from ..schemas import ViewTemplate
+from ..schemas import QwenEditLoraConfig, ViewTemplate
 from ..storage import load_settings
 from .guidance import view_templates
 from .model_catalog import resolve_model_reference
@@ -75,10 +78,6 @@ def _lightning_step_count(reference: str | None) -> int | None:
     return int(match.group(1))
 
 
-def _uses_lightning_runtime(model_reference: str, lora_reference: str | None) -> bool:
-    return _is_lightning_model(model_reference) or _is_lightning_lora(lora_reference)
-
-
 def _is_fused_scaled_fp8_lightning_model(model_reference: str) -> bool:
     path = Path(model_reference)
     name = path.name.lower()
@@ -94,6 +93,52 @@ def _is_multi_angles_lora(lora_reference: str | None) -> bool:
         return False
     normalized = Path(lora_reference).name.lower()
     return "multiple-angles" in normalized or "multi-angle" in normalized
+
+
+def _normalize_qwen_edit_loras(
+    qwen_edit_loras: list[QwenEditLoraConfig] | None,
+    legacy_lora_path: str | None,
+    legacy_lora_scale: float,
+) -> list[QwenEditLoraConfig]:
+    normalized: list[QwenEditLoraConfig] = []
+    seen_paths: set[str] = set()
+
+    if qwen_edit_loras:
+        for config in qwen_edit_loras:
+            path = config.path.strip()
+            if not path or path in seen_paths:
+                continue
+            normalized.append(QwenEditLoraConfig(path=path, scale=config.scale))
+            seen_paths.add(path)
+        return normalized
+    if legacy_lora_path:
+        return [QwenEditLoraConfig(path=legacy_lora_path, scale=legacy_lora_scale)]
+    return []
+
+
+def _selected_lora_paths(qwen_edit_loras: list[QwenEditLoraConfig] | str | None) -> list[str]:
+    if not qwen_edit_loras:
+        return []
+    if isinstance(qwen_edit_loras, str):
+        return [qwen_edit_loras] if qwen_edit_loras.strip() else []
+    return [cfg.path for cfg in qwen_edit_loras if cfg.path.strip()]
+
+def _has_multi_angles_lora_selection(qwen_edit_loras: list[QwenEditLoraConfig] | str | None) -> bool:
+    return any(_is_multi_angles_lora(path) for path in _selected_lora_paths(qwen_edit_loras))
+
+
+def _uses_lightning_runtime(model_reference: str, qwen_edit_loras: list[QwenEditLoraConfig] | None) -> bool:
+    return _is_lightning_model(model_reference) or any(
+        _is_lightning_lora(path) for path in _selected_lora_paths(qwen_edit_loras)
+    )
+
+
+def _lightning_step_count_from_loras(qwen_edit_loras: list[QwenEditLoraConfig] | None) -> int | None:
+    for path in _selected_lora_paths(qwen_edit_loras):
+        steps = _lightning_step_count(path)
+        if steps is not None:
+            return steps
+    return None
 
 
 _AZIMUTH_BY_TEMPLATE_ID: dict[str, str] = {
@@ -155,12 +200,60 @@ _DISTANCE_BY_TEMPLATE_ID: dict[str, str] = {
     "hand_close_up": "close-up",
 }
 
+_ANGLE_SENSITIVE_TEMPLATE_IDS = {
+    "left_side_full_body",
+    "right_side_full_body",
+    "back_full_body",
+    "front_three_quarter",
+    "back_three_quarter",
+    "three_quarter_upper_body",
+    "walking_full_body",
+    "action_pose",
+    "looking_back",
+    "leaning_pose",
+    "three_quarter_face",
+    "profile_face",
+    "back_upper_body",
+}
+
+_RUNTIME_HINT_BY_TEMPLATE_ID: dict[str, str] = {
+    "left_side_full_body": "Strictly rotate the whole body into a left side view. Do not keep a front-facing torso.",
+    "right_side_full_body": "Strictly rotate the whole body into a right side view. Do not keep a front-facing torso.",
+    "back_full_body": "Turn the character fully away from the viewer so the back of the head and the back of the outfit are visible. Do not keep the full face visible.",
+    "front_three_quarter": "Rotate the torso and face into a clear front-left three-quarter view instead of a straight-on pose.",
+    "back_three_quarter": "Rotate the body into a clear back-right three-quarter view with the character mostly facing away.",
+    "dynamic_full_body": "Change the limb arrangement into a clearly different dynamic pose instead of a near-static standing copy.",
+    "walking_full_body": "Create a visible mid-stride walk cycle with one foot forward and natural arm swing instead of a neutral standing pose.",
+    "action_pose": "Create a visibly different athletic or combat-ready pose with strong limb repositioning instead of a neutral standing pose.",
+    "looking_back": "Keep the body mostly facing away and only turn the head back over the shoulder toward the viewer.",
+    "leaning_pose": "Create a visible body tilt and weight shift instead of a neutral upright standing pose.",
+    "three_quarter_face": "Turn the head into a clear three-quarter portrait angle instead of a straight-on face.",
+    "profile_face": "Turn the head into a strict side profile so the nose bridge, jawline, and ear read clearly.",
+    "back_upper_body": "Show the back of the head and upper body instead of a front-facing portrait.",
+}
+
+_DEFAULT_RUNTIME_EDIT_HINT = (
+    "Treat this as an edit instruction. If the reference pose, camera angle, or framing conflicts with the requested template, "
+    "change the pose and camera instead of copying the original composition."
+)
+
 
 def _camera_prompt_for_template(template: ViewTemplate) -> str:
     azimuth = _AZIMUTH_BY_TEMPLATE_ID.get(template.id, "front view")
     elevation = _ELEVATION_BY_TEMPLATE_ID.get(template.id, "eye-level shot")
     distance = _DISTANCE_BY_TEMPLATE_ID.get(template.id, "medium shot")
     return f"{azimuth} {elevation} {distance}"
+
+
+def _resolve_batch_seed(seed: int) -> int:
+    if seed >= 0:
+        return seed
+    return random.randint(0, 2**32 - 1)
+
+
+def _template_seed(batch_seed: int, template_id: str) -> int:
+    digest = hashlib.sha256(f"{batch_seed}:{template_id}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:4], "big")
 
 
 def _fp8_layerwise_casting_available(torch_module: object) -> bool:
@@ -315,12 +408,8 @@ class QwenImageEditService:
                 patched_layers,
             )
 
-    def _apply_qwen_edit_lora(self, lora_path: str | None, scale: float) -> None:
-        if self.pipeline is None or not lora_path or scale <= 0:
-            return
-
+    def _load_qwen_edit_lora(self, lora_path: str, adapter_name: str) -> str:
         resolved_lora = resolve_model_reference(lora_path)
-        adapter_name = "qwen_edit_runtime_lora"
         path = Path(resolved_lora)
 
         if path.exists():
@@ -331,14 +420,49 @@ class QwenImageEditService:
         else:
             self.pipeline.load_lora_weights(resolved_lora, adapter_name=adapter_name)
 
+        return resolved_lora
+
+    def _apply_qwen_edit_lora(self, lora_path: str | None, scale: float) -> None:
+        if self.pipeline is None or not lora_path or scale <= 0:
+            return
+
+        adapter_name = "qwen_edit_runtime_lora"
+        resolved_lora = self._load_qwen_edit_lora(lora_path, adapter_name)
         self.pipeline.set_adapters([adapter_name], adapter_weights=[scale])
         self._prepare_runtime_lora_for_fp8_layerwise_casting()
         logger.info("Applied Qwen Edit LoRA: path=%s scale=%.2f", resolved_lora, scale)
 
-    def _build_prompt(self, template: ViewTemplate, qwen_edit_lora_path: str | None) -> str:
-        if not _is_multi_angles_lora(qwen_edit_lora_path):
-            return template.prompt
-        return f"<sks> {_camera_prompt_for_template(template)}, {template.prompt}"
+    def _apply_qwen_edit_loras(self, qwen_edit_loras: list[QwenEditLoraConfig]) -> None:
+        if self.pipeline is None:
+            return
+
+        adapter_names: list[str] = []
+        adapter_weights: list[float] = []
+        applied: list[dict[str, object]] = []
+
+        for index, config in enumerate(qwen_edit_loras):
+            if not config.path or config.scale <= 0:
+                continue
+            adapter_name = f"qwen_edit_runtime_lora_{index}"
+            resolved_lora = self._load_qwen_edit_lora(config.path, adapter_name)
+            adapter_names.append(adapter_name)
+            adapter_weights.append(config.scale)
+            applied.append({"path": resolved_lora, "scale": config.scale})
+
+        if not adapter_names:
+            return
+
+        self.pipeline.set_adapters(adapter_names, adapter_weights=adapter_weights)
+        self._prepare_runtime_lora_for_fp8_layerwise_casting()
+        logger.info("Applied Qwen Edit LoRAs: %s", json.dumps(applied, ensure_ascii=False))
+
+    def _build_prompt(self, template: ViewTemplate, qwen_edit_loras: list[QwenEditLoraConfig] | str | None = None) -> str:
+        camera_prompt = _camera_prompt_for_template(template)
+        runtime_hint = _RUNTIME_HINT_BY_TEMPLATE_ID.get(template.id, _DEFAULT_RUNTIME_EDIT_HINT)
+        prompt_body = f"{camera_prompt}, {runtime_hint} {template.prompt}"
+        if _has_multi_angles_lora_selection(qwen_edit_loras):
+            return f"<sks> {prompt_body}"
+        return prompt_body
 
     def _build_lightning_scheduler(self) -> object:
         from diffusers import FlowMatchEulerDiscreteScheduler
@@ -595,11 +719,13 @@ class QwenImageEditService:
         output_dir: Path,
         *,
         model_id: str | None = None,
+        qwen_edit_loras: list[QwenEditLoraConfig] | None = None,
         qwen_edit_lora_path: str | None = None,
         qwen_edit_lora_scale: float = 0.9,
         true_cfg_scale: float = 3.5,
         num_inference_steps: int = 28,
         guidance_scale: float = 1.0,
+        seed: int = -1,
         negative_prompt: str = " ",
         template_ids: list[str] | None = None,
     ) -> list[Path]:
@@ -611,19 +737,24 @@ class QwenImageEditService:
             if self.pipeline is None:
                 raise RuntimeError("Qwen image pipeline failed to load.")
 
+            selected_loras = _normalize_qwen_edit_loras(qwen_edit_loras, qwen_edit_lora_path, qwen_edit_lora_scale)
             self._clear_runtime_adapters()
-            self._apply_qwen_edit_lora(qwen_edit_lora_path, qwen_edit_lora_scale)
+            if len(selected_loras) > 1:
+                self._apply_qwen_edit_loras(selected_loras)
+            elif selected_loras:
+                self._apply_qwen_edit_lora(selected_loras[0].path, selected_loras[0].scale)
 
-            is_lightning = _uses_lightning_runtime(selected_model, qwen_edit_lora_path)
+            is_lightning = _uses_lightning_runtime(selected_model, selected_loras)
             self._configure_runtime_scheduler(is_lightning)
 
-            if _is_multi_angles_lora(qwen_edit_lora_path) and is_lightning:
-                logger.warning(
-                    "Qwen Edit Multiple Angles LoRA is being used together with a Lightning model. "
-                    "The official LoRA examples target the base Qwen/Qwen-Image-Edit-2511 model."
+            has_multi_angles_lora = _has_multi_angles_lora_selection(selected_loras)
+            if has_multi_angles_lora and is_lightning:
+                logger.info(
+                    "Qwen Edit Multiple Angles LoRA is being used together with a Lightning runtime. "
+                    "The prompt will be converted to the official <sks> [azimuth] [elevation] [distance] format."
                 )
 
-            recommended_steps = _lightning_step_count(qwen_edit_lora_path) or _lightning_step_count(selected_model)
+            recommended_steps = _lightning_step_count_from_loras(selected_loras) or _lightning_step_count(selected_model)
             if is_lightning and recommended_steps and num_inference_steps != recommended_steps:
                 logger.info(
                     "Lightning runtime detected: overriding num_inference_steps %d -> %d",
@@ -648,7 +779,8 @@ class QwenImageEditService:
                 )
                 guidance_scale = 1.0
 
-            refs = [Image.open(path).convert("RGB") for path in reference_paths]
+            reference_path_list = [Path(path) for path in reference_paths]
+            refs = [Image.open(path).convert("RGB") for path in reference_path_list]
             if not refs:
                 raise ValueError("At least one reference image is required for Qwen Image Edit.")
 
@@ -665,17 +797,59 @@ class QwenImageEditService:
             if not templates:
                 raise ValueError("No matching view templates were selected for generation.")
 
+            batch_seed = _resolve_batch_seed(seed)
+            angle_sensitive_templates = [template.id for template in templates if template.id in _ANGLE_SENSITIVE_TEMPLATE_IDS]
+            if angle_sensitive_templates and not has_multi_angles_lora:
+                logger.warning(
+                    "Angle-sensitive Qwen Edit templates are running without Multiple-Angles LoRA: templates=%s. "
+                    "On Lightning this often keeps outputs close to the reference composition.",
+                    ",".join(angle_sensitive_templates),
+                )
+
+            lora_entries = [
+                {
+                    "path": config.path,
+                    "resolved_path": resolve_model_reference(config.path),
+                    "scale": config.scale,
+                    "is_lightning": _is_lightning_lora(config.path),
+                    "is_multi_angles": _is_multi_angles_lora(config.path),
+                }
+                for config in selected_loras
+            ]
+            lora_summary = json.dumps(lora_entries, ensure_ascii=False) if lora_entries else "<none>"
             estimated_passes = len(templates) * num_inference_steps * (2 if true_cfg_scale > 1.0 else 1)
             logger.info(
-                "Starting Qwen Edit generation: model=%s refs=%d templates=%d steps=%d guidance=%.2f true_cfg=%.2f lora=%s output_dir=%s",
+                "Starting Qwen Edit generation: model=%s refs=%d templates=%d steps=%d guidance=%.2f true_cfg=%.2f loras=%s output_dir=%s",
                 selected_model,
                 len(refs),
                 len(templates),
                 num_inference_steps,
                 guidance_scale,
                 true_cfg_scale,
-                qwen_edit_lora_path or "<none>",
+                lora_summary,
                 output_dir,
+            )
+            logger.info(
+                "Qwen Edit batch config: %s",
+                json.dumps(
+                    {
+                        "model": selected_model,
+                        "resolved_model": resolve_model_reference(selected_model),
+                        "loras": lora_entries,
+                        "is_lightning": is_lightning,
+                        "has_multi_angles_lora": has_multi_angles_lora,
+                        "reference_images": [str(path) for path in reference_path_list],
+                        "template_ids": [template.id for template in templates],
+                        "num_inference_steps": num_inference_steps,
+                        "guidance_scale": guidance_scale,
+                        "true_cfg_scale": true_cfg_scale,
+                        "requested_seed": seed,
+                        "batch_seed": batch_seed,
+                        "negative_prompt": negative_prompt,
+                        "output_dir": str(output_dir),
+                    },
+                    ensure_ascii=False,
+                ),
             )
             if len(refs) > 3 or len(templates) > 8 or estimated_passes > 450:
                 logger.warning(
@@ -693,13 +867,33 @@ class QwenImageEditService:
                     template_started_at = time.perf_counter()
                     output = None
                     image = None
+                    prompt_text = self._build_prompt(template, selected_loras)
+                    template_seed = _template_seed(batch_seed, template.id)
                     logger.info("Generating Qwen Edit template %d/%d: %s", index, len(templates), template.id)
+                    logger.info(
+                        "Qwen Edit template request: %s",
+                        json.dumps(
+                            {
+                                "template_id": template.id,
+                                "camera_prompt": _camera_prompt_for_template(template),
+                                "batch_seed": batch_seed,
+                                "seed": template_seed,
+                                "prompt": prompt_text,
+                                "negative_prompt": negative_prompt,
+                                "num_inference_steps": num_inference_steps,
+                                "guidance_scale": guidance_scale,
+                                "true_cfg_scale": true_cfg_scale,
+                                "qwen_edit_loras": lora_entries,
+                            },
+                            ensure_ascii=False,
+                        ),
+                    )
                     try:
                         output = self.pipeline(
                             image=refs if len(refs) > 1 else refs[0],
-                            prompt=self._build_prompt(template, qwen_edit_lora_path),
+                            prompt=prompt_text,
                             negative_prompt=negative_prompt,
-                            generator=torch.manual_seed(index),
+                            generator=torch.manual_seed(template_seed),
                             true_cfg_scale=true_cfg_scale,
                             num_inference_steps=num_inference_steps,
                             guidance_scale=guidance_scale,
@@ -717,10 +911,11 @@ class QwenImageEditService:
                         )
                     except Exception:
                         logger.exception(
-                            "Qwen Edit generation failed for template=%s model=%s output_dir=%s",
+                            "Qwen Edit generation failed for template=%s model=%s output_dir=%s seed=%d",
                             template.id,
                             selected_model,
                             output_dir,
+                            template_seed,
                         )
                         raise
                     finally:

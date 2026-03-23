@@ -142,8 +142,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup-qwen-edit-2511-fp8-8ste
 - 生成输出画廊浏览与选择导入
 - Qwen Edit 视图生成（支持 FP8 / GGUF 预量化模型 + CPU offload）
 - Qwen Edit Lightning LoRA 加速识别（8-step LoRA 会自动套用推荐 steps / CFG）
+- Qwen Edit 支持同时挂载多个编辑 LoRA（例如 Lightning + Multiple Angles）
 - 官方 scaled FP8 base 优先选择与低峰值流式加载
-- Qwen Edit Multiple Angles LoRA 接入（独立目录扫描、运行时 LoRA 加载、模板自动转 camera prompt）
+- Qwen Edit Multiple Angles LoRA 接入（独立目录扫描、运行时 LoRA 加载、模板自动转官方 `<sks> [azimuth] [elevation] [distance]` camera prompt）
+- Qwen Edit 运行时会为每个模板输出实际 prompt / negative prompt / steps / CFG / LoRA / seed 到后台与 `logs/backend.log`
 - Qwen3.5-4B 自动打标（支持 AWQ / GPTQ / GGUF 预量化模型）
   - Transformers 目录模型：直接通过 Hugging Face Transformers 加载
   - GGUF 模型：通过本地 `llama-server` + OpenAI 兼容 `/v1/chat/completions` 调用，要求同目录存在匹配的 `mmproj*.gguf`

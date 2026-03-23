@@ -158,8 +158,14 @@ class ModelCatalog(BaseModel):
     qwen_caption_models: list[ModelCatalogItem]
 
 
+class QwenEditLoraConfig(BaseModel):
+    path: str
+    scale: float = 0.9
+
+
 class GenerateViewsRequest(BaseModel):
     qwen_model_id: str | None = None
+    qwen_edit_loras: list[QwenEditLoraConfig] = Field(default_factory=list)
     qwen_edit_lora_path: str | None = None
     qwen_edit_lora_scale: float = 0.9
     negative_prompt: str = (
@@ -169,6 +175,7 @@ class GenerateViewsRequest(BaseModel):
     num_inference_steps: int = 28
     guidance_scale: float = 1.0
     true_cfg_scale: float = 3.5
+    seed: int = -1
     template_ids: list[str] | None = None
 
 
