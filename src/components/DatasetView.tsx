@@ -531,6 +531,10 @@ export default function DatasetView({ store }: { store: StudioStore }) {
               </p>
             )}
 
+            <p className="mt-3 text-xs text-sky-300/90">
+              默认提示词会输出适合训练的逗号分隔标签，不是自然语言描述。后端还会再做一次标签清洗，尽量统一成训练 caption 格式。
+            </p>
+
             <div className="mt-3 flex items-center gap-6 text-xs text-zinc-400">
               <label className="flex items-center gap-2">
                 <input

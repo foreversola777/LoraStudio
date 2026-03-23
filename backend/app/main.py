@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -50,8 +51,11 @@ from .services.project_workspace import (
 from .services.projects import all_projects, create_project, delete_project, update_project
 from .services.setup_doctor import collect_setup_status
 from .services.training import training_service
+from .runtime_logging import backend_log_path, configure_logging, fatal_log_path
 from .storage import load_settings, save_settings
 
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="LoRA Training Studio API", version="0.2.0")
 app.add_middleware(
@@ -73,7 +77,9 @@ if FRONTEND_ASSETS.exists():
 @app.on_event("startup")
 def startup() -> None:
     config.ensure_layout()
-    load_settings()
+    settings = load_settings()
+    log_path = configure_logging(settings.logs_root)
+    logger.info("Backend logging initialized: log=%s fatal=%s", log_path, fatal_log_path(settings.logs_root))
 
 
 @app.get("/api/health")
@@ -235,7 +241,13 @@ def generate_project_views(project_id: str, request: GenerateViewsRequest) -> Pr
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except Exception as error:
-        raise HTTPException(status_code=500, detail=f"Generation failed: {error}") from error
+        settings = load_settings()
+        log_hint = (
+            f" 查看日志: {backend_log_path(settings.logs_root)}"
+            f"；致命错误日志: {fatal_log_path(settings.logs_root)}"
+        )
+        logger.exception("Project view generation failed: project_id=%s", project_id)
+        raise HTTPException(status_code=500, detail=f"Generation failed: {error}.{log_hint}") from error
 
 
 @app.post("/api/projects/{project_id}/dataset/import-generated", response_model=ProjectWorkspace)

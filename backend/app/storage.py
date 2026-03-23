@@ -18,6 +18,22 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _is_unsupported_qwen_edit_model(reference: str | None) -> bool:
+    if not reference:
+        return False
+    name = Path(reference).name.lower()
+    return Path(reference).suffix.lower() == ".safetensors" and "lightning" in name and "fp8" in name and "scaled" in name
+
+
+def _preferred_local_qwen_edit_fp8_base(models_root: str | None) -> str | None:
+    if not models_root:
+        return None
+    candidate = Path(models_root) / "qwen_image_edit_2511_fp8_e4m3fn_scaled.safetensors"
+    if candidate.exists():
+        return str(candidate.resolve())
+    return None
+
+
 def load_settings() -> StudioSettings:
     config.ensure_layout()
     payload = _load_json(config.SETTINGS_FILE)
@@ -25,11 +41,24 @@ def load_settings() -> StudioSettings:
         settings = StudioSettings()
         save_settings(settings)
         return settings
+    migrated = False
     if payload.get("generator_backend") == "qwen_image_edit_2511":
         payload["generator_backend"] = "local_image_pipelines"
+        migrated = True
     if payload.get("qwen_caption_model_id") == "Qwen/Qwen2.5-VL-7B-Instruct":
         payload["qwen_caption_model_id"] = "Qwen/Qwen3.5-4B"
-    return StudioSettings(**payload)
+        migrated = True
+    if _is_unsupported_qwen_edit_model(payload.get("qwen_image_model_id")):
+        payload["qwen_image_model_id"] = (
+            _preferred_local_qwen_edit_fp8_base(payload.get("qwen_edit_models_root"))
+            or "Qwen/Qwen-Image-Edit-2511"
+        )
+        migrated = True
+
+    settings = StudioSettings(**payload)
+    if migrated:
+        save_settings(settings)
+    return settings
 
 
 def save_settings(settings: StudioSettings) -> StudioSettings:
@@ -44,6 +73,7 @@ def save_settings(settings: StudioSettings) -> StudioSettings:
         saved.loras_root,
         saved.embeddings_root,
         saved.qwen_edit_models_root,
+        saved.qwen_edit_loras_root,
         saved.qwen_caption_models_root,
         saved.training_output_root,
         saved.cache_root,

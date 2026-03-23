@@ -86,6 +86,7 @@ def collect_setup_status() -> SetupStatus:
         _check_path("loras_root", "LoRA root", Path(settings.loras_root), "Place inference LoRA files here."),
         _check_path("embeddings_root", "Embeddings root", Path(settings.embeddings_root), "Place textual inversion embeddings here."),
         _check_path("qwen_edit_root", "Qwen Edit models root", Path(settings.qwen_edit_models_root), "Place local Qwen Edit models here."),
+        _check_path("qwen_edit_loras_root", "Qwen Edit LoRA root", Path(settings.qwen_edit_loras_root), "Place Qwen Edit adapter LoRAs here."),
         _check_path("qwen_caption_root", "Qwen caption models root", Path(settings.qwen_caption_models_root), "Place local caption models here."),
     ]
 

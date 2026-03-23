@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from . import config
+from .caption_defaults import DEFAULT_TRAINING_TAG_SYSTEM_PROMPT, DEFAULT_TRAINING_TAG_USER_PROMPT
 
 
 def utc_now() -> str:
@@ -23,6 +24,7 @@ class StudioSettings(BaseModel):
     loras_root: str = str(config.LORAS_ROOT)
     embeddings_root: str = str(config.EMBEDDINGS_ROOT)
     qwen_edit_models_root: str = str(config.QWEN_EDIT_MODELS_ROOT)
+    qwen_edit_loras_root: str = str(config.QWEN_EDIT_LORAS_ROOT)
     qwen_caption_models_root: str = str(config.QWEN_CAPTION_MODELS_ROOT)
     training_output_root: str = str(config.TRAINING_OUTPUT_ROOT)
     cache_root: str = str(config.CACHE_ROOT)
@@ -130,7 +132,7 @@ class ModelCatalogItem(BaseModel):
     label: str
     path: str
     relative_path: str
-    kind: Literal["txt2img", "lora", "embedding", "qwen_edit", "qwen_caption"]
+    kind: Literal["txt2img", "lora", "embedding", "qwen_edit", "qwen_edit_lora", "qwen_caption"]
     source: Literal["local", "configured"]
     format: str
     token: str | None = None
@@ -141,6 +143,7 @@ class ModelCatalogPaths(BaseModel):
     loras_root: str
     embeddings_root: str
     qwen_edit_models_root: str
+    qwen_edit_loras_root: str
     qwen_caption_models_root: str
     training_output_root: str
 
@@ -151,18 +154,21 @@ class ModelCatalog(BaseModel):
     loras: list[ModelCatalogItem]
     embeddings: list[ModelCatalogItem]
     qwen_edit_models: list[ModelCatalogItem]
+    qwen_edit_loras: list[ModelCatalogItem]
     qwen_caption_models: list[ModelCatalogItem]
 
 
 class GenerateViewsRequest(BaseModel):
     qwen_model_id: str | None = None
+    qwen_edit_lora_path: str | None = None
+    qwen_edit_lora_scale: float = 0.9
     negative_prompt: str = (
         "busy background, gradient background, props, scenery, extra people, text, watermark, "
         "logo, floor shadow, cropped feet, cropped head"
     )
-    num_inference_steps: int = 36
+    num_inference_steps: int = 28
     guidance_scale: float = 1.0
-    true_cfg_scale: float = 4.0
+    true_cfg_scale: float = 3.5
     template_ids: list[str] | None = None
 
 
@@ -216,12 +222,8 @@ class AutoCaptionRequest(BaseModel):
     image_names: list[str] | None = None
     model_id: str | None = None
     quantization: Literal["none", "4bit", "8bit"] = "none"
-    system_prompt: str = (
-        "You are a professional image captioning assistant. Describe the image in detail, including "
-        "subjects, clothing, pose, camera framing, background, and any visible text. Use concise natural "
-        "language suitable for anime character LoRA training."
-    )
-    user_prompt: str = "Please describe this image."
+    system_prompt: str = DEFAULT_TRAINING_TAG_SYSTEM_PROMPT
+    user_prompt: str = DEFAULT_TRAINING_TAG_USER_PROMPT
     temperature: float = 0.0
     top_p: float = 0.0
     max_new_tokens: int = 1024

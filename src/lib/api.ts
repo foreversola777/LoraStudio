@@ -27,6 +27,7 @@ export interface StudioSettings {
   loras_root: string;
   embeddings_root: string;
   qwen_edit_models_root: string;
+  qwen_edit_loras_root: string;
   qwen_caption_models_root: string;
   training_output_root: string;
   cache_root: string;
@@ -103,7 +104,7 @@ export interface ModelCatalogItem {
   label: string;
   path: string;
   relative_path: string;
-  kind: "txt2img" | "lora" | "embedding" | "qwen_edit" | "qwen_caption";
+  kind: "txt2img" | "lora" | "embedding" | "qwen_edit" | "qwen_edit_lora" | "qwen_caption";
   source: "local" | "configured";
   format: string;
   token?: string | null;
@@ -114,6 +115,7 @@ export interface ModelCatalogPaths {
   loras_root: string;
   embeddings_root: string;
   qwen_edit_models_root: string;
+  qwen_edit_loras_root: string;
   qwen_caption_models_root: string;
   training_output_root: string;
 }
@@ -124,6 +126,7 @@ export interface ModelCatalog {
   loras: ModelCatalogItem[];
   embeddings: ModelCatalogItem[];
   qwen_edit_models: ModelCatalogItem[];
+  qwen_edit_loras: ModelCatalogItem[];
   qwen_caption_models: ModelCatalogItem[];
 }
 
@@ -137,6 +140,8 @@ export interface CreateProjectRequest {
 
 export interface GenerateViewsRequest {
   qwen_model_id?: string | null;
+  qwen_edit_lora_path?: string | null;
+  qwen_edit_lora_scale: number;
   negative_prompt: string;
   num_inference_steps: number;
   guidance_scale: number;

@@ -24,6 +24,8 @@ $PID | Set-Content -Encoding ascii $LauncherPidFile
 
 Write-Host "Starting Illustrious LoRA Training Tool on http://127.0.0.1:7861"
 Write-Host "Keep this terminal open while you use the local web UI."
+Write-Host "Backend logs: $(Join-Path $StudioRoot 'logs\\backend.log')"
+Write-Host "Fatal crash logs: $(Join-Path $StudioRoot 'logs\\backend-fatal.log')"
 Write-Host ""
 
 try {

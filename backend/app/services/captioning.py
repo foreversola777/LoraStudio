@@ -7,6 +7,10 @@ from pathlib import Path
 
 from PIL import Image
 
+from ..caption_defaults import (
+    DEFAULT_TRAINING_TAG_USER_PROMPT,
+    normalize_training_caption,
+)
 from ..schemas import AutoCaptionRequest
 from ..storage import load_settings
 from .llama_cpp import LlamaCppCaptionServer, is_gguf_model_path, resolve_mmproj_path
@@ -155,7 +159,7 @@ class QwenCaptionService:
             caption = self.llama_server.caption_image(prepared)
             if request.disable_think:
                 caption = re.sub(r"<think>.*?</think>\s*", "", caption, flags=re.DOTALL).strip()
-            captions.append(caption)
+            captions.append(normalize_training_caption(caption))
         return captions
 
     def _build_prompt(self, system_prompt: str, user_prompt: str) -> str:
@@ -170,7 +174,7 @@ class QwenCaptionService:
                 "role": "user",
                 "content": [
                     {"type": "image"},
-                    {"type": "text", "text": user_prompt.strip() or "Please describe this image."},
+                    {"type": "text", "text": user_prompt.strip() or DEFAULT_TRAINING_TAG_USER_PROMPT},
                 ],
             }
         )
@@ -251,7 +255,7 @@ class QwenCaptionService:
                     for caption in batch_captions
                 ]
 
-            captions.extend(batch_captions)
+            captions.extend(normalize_training_caption(caption) for caption in batch_captions)
 
         return captions
 

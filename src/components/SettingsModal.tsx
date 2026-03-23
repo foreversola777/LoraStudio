@@ -10,6 +10,7 @@ const fields: { key: keyof StudioSettings; label: string }[] = [
   { key: "loras_root", label: "LoRA 目录" },
   { key: "embeddings_root", label: "Embeddings 目录" },
   { key: "qwen_edit_models_root", label: "Qwen Edit 模型目录" },
+  { key: "qwen_edit_loras_root", label: "Qwen Edit LoRA 目录" },
   { key: "qwen_caption_models_root", label: "Qwen 打标模型目录" },
   { key: "training_output_root", label: "训练输出目录" },
   { key: "cache_root", label: "缓存目录" },

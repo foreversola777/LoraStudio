@@ -235,6 +235,7 @@ export default function ReferenceView({ store }: { store: StudioStore }) {
                 <PathRow label="LoRA" value={catalog.paths.loras_root} />
                 <PathRow label="Embeddings" value={catalog.paths.embeddings_root} />
                 <PathRow label="Qwen Edit" value={catalog.paths.qwen_edit_models_root} />
+                <PathRow label="Qwen Edit LoRA" value={catalog.paths.qwen_edit_loras_root} />
                 <PathRow label="Qwen 打标" value={catalog.paths.qwen_caption_models_root} />
                 <PathRow label="训练输出" value={catalog.paths.training_output_root} />
               </div>

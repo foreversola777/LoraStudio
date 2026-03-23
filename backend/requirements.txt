@@ -8,6 +8,7 @@ pillow==11.3.0
 tomlkit==0.13.3
 git+https://github.com/huggingface/transformers
 accelerate==1.13.0
+peft==0.18.1
 safetensors==0.7.0
 sentencepiece==0.2.1
 tqdm==4.67.3

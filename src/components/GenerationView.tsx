@@ -21,6 +21,33 @@ const categoryLabels: Record<string, string> = {
 
 const categoryOrder = ["core", "pose", "close_up", "expression", "detail"];
 
+function isLightningModel(modelPath: string | null | undefined) {
+  return modelPath ? modelPath.toLowerCase().includes("lightning") : false;
+}
+
+function isLightningLora(loraPath: string | null | undefined) {
+  return loraPath ? /lightning/i.test(loraPath) && /qwen[-_]?image[-_]?edit/i.test(loraPath) : false;
+}
+
+function isOfficialScaledFp8Base(modelPath: string | null | undefined) {
+  return modelPath ? /qwen_image_edit_2511_fp8_e4m3fn_scaled\.safetensors/i.test(modelPath) : false;
+}
+
+function isUnsupportedNativeLightningSingleFile(modelPath: string | null | undefined) {
+  return modelPath
+    ? /lightning/i.test(modelPath) && /fp8/i.test(modelPath) && /scaled/i.test(modelPath) && /\.safetensors$/i.test(modelPath)
+    : false;
+}
+
+function lightningStepCount(path: string | null | undefined) {
+  const match = path?.match(/(\d+)steps/i);
+  return match ? Number(match[1]) : 8;
+}
+
+function isMultiAnglesLora(loraPath: string | null | undefined) {
+  return loraPath ? /multiple-angles|multi-angle/i.test(loraPath) : false;
+}
+
 export default function GenerationView({ store }: { store: StudioStore }) {
   const {
     catalog,
@@ -82,6 +109,11 @@ export default function GenerationView({ store }: { store: StudioStore }) {
   }
 
   const noReferences = workspace.references.length === 0;
+  const selectedLightning = isLightningModel(generationForm.qwen_model_id) || isLightningLora(generationForm.qwen_edit_lora_path);
+  const selectedLightningSteps = lightningStepCount(generationForm.qwen_edit_lora_path ?? generationForm.qwen_model_id);
+  const selectedMultiAnglesLora = isMultiAnglesLora(generationForm.qwen_edit_lora_path);
+  const unsupportedNativeLightning = isUnsupportedNativeLightningSingleFile(generationForm.qwen_model_id);
+  const selectedOfficialScaledFp8Base = isOfficialScaledFp8Base(generationForm.qwen_model_id);
 
   return (
     <div className="flex flex-1 overflow-hidden">
@@ -107,7 +139,22 @@ export default function GenerationView({ store }: { store: StudioStore }) {
                 className="form-input text-xs"
                 value={generationForm.qwen_model_id ?? ""}
                 onChange={(event) =>
-                  setGenerationForm((current) => ({ ...current, qwen_model_id: event.target.value || null }))
+                  setGenerationForm((current) => {
+                    const nextModelId = event.target.value || null;
+                    if (!nextModelId) {
+                      return { ...current, qwen_model_id: null };
+                    }
+                    if (!isLightningModel(nextModelId)) {
+                      return { ...current, qwen_model_id: nextModelId };
+                    }
+                    return {
+                      ...current,
+                      qwen_model_id: nextModelId,
+                      num_inference_steps: lightningStepCount(nextModelId),
+                      guidance_scale: 1,
+                      true_cfg_scale: 1,
+                    };
+                  })
                 }
               >
                 {catalog?.qwen_edit_models.map((item) => (
@@ -117,6 +164,100 @@ export default function GenerationView({ store }: { store: StudioStore }) {
                 ))}
               </select>
             </FormGroup>
+            {selectedOfficialScaledFp8Base && (
+              <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3 text-[11px] leading-5 text-emerald-200">
+                当前选中的是官方 scaled FP8 base。对于“保留 FP8、同时走官方兼容 Lightning 路线”，推荐组合是：
+                `qwen_image_edit_2511_fp8_e4m3fn_scaled.safetensors` +
+                `Qwen-Image-Edit-2511-Lightning-8steps-V1.0-fp32.safetensors`。
+              </div>
+            )}
+            {selectedLightning && (
+              <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3 text-[11px] leading-5 text-emerald-200">
+                当前是 Lightning 加速流程。项目会按官方推荐自动套用：`{selectedLightningSteps}` steps / Guidance 1 /
+                True CFG 1。推荐搭配官方 scaled FP8 base 或 `Qwen/Qwen-Image-Edit-2511` 基础模型使用，而不是 fused Lightning 单文件。
+              </div>
+            )}
+            {unsupportedNativeLightning && (
+              <div className="rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-[11px] leading-5 text-red-200">
+                当前选中的是 fused scaled FP8 Lightning 单文件。这个模型在本项目当前的原生 Diffusers 后端里不作为稳定支持路径，
+                可能在 Windows 上直接把 Python 进程带崩。请改用基础模型 `Qwen/Qwen-Image-Edit-2511` 加 Lightning LoRA，
+                或改用 LightX2V 运行该单文件模型。
+              </div>
+            )}
+          </SectionCard>
+
+          <SectionCard title="Qwen Edit LoRA">
+            <div className="space-y-3">
+              <FormGroup label="编辑 LoRA">
+                <select
+                  className="form-input text-xs"
+                  value={generationForm.qwen_edit_lora_path ?? ""}
+                  onChange={(event) =>
+                    setGenerationForm((current) => {
+                      const nextPath = event.target.value || null;
+                      const nextIsLightning = isLightningLora(nextPath);
+                      return {
+                        ...current,
+                        qwen_edit_lora_path: nextPath,
+                        qwen_edit_lora_scale: isMultiAnglesLora(nextPath) ? 0.9 : current.qwen_edit_lora_scale,
+                        num_inference_steps: nextIsLightning ? lightningStepCount(nextPath) : current.num_inference_steps,
+                        guidance_scale: nextIsLightning ? 1 : current.guidance_scale,
+                        true_cfg_scale: nextIsLightning ? 1 : current.true_cfg_scale,
+                      };
+                    })
+                  }
+                >
+                  <option value="">不使用</option>
+                  {catalog?.qwen_edit_loras.map((item) => (
+                    <option key={item.path} value={item.path}>
+                      {item.relative_path}
+                    </option>
+                  ))}
+                </select>
+              </FormGroup>
+
+              {generationForm.qwen_edit_lora_path && (
+                <FormGroup label="LoRA 强度">
+                  <input
+                    type="number"
+                    className="form-input text-xs"
+                    value={generationForm.qwen_edit_lora_scale}
+                    onChange={(event) =>
+                      setGenerationForm((current) => ({
+                        ...current,
+                        qwen_edit_lora_scale: Number(event.target.value),
+                      }))
+                    }
+                    min={0}
+                    max={2}
+                    step={0.05}
+                  />
+                </FormGroup>
+              )}
+
+              {isLightningLora(generationForm.qwen_edit_lora_path) && (
+                <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3 text-[11px] leading-5 text-emerald-200">
+                  当前选中的是 Qwen Edit Lightning LoRA。这是本项目当前对齐官方资料的规范路径：
+                  基础模型使用 `Qwen/Qwen-Image-Edit-2511`，或者官方 scaled FP8 base；Lightning 则通过 LoRA 挂载。
+                </div>
+              )}
+
+              {selectedMultiAnglesLora && (
+                <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-3 text-[11px] leading-5 text-sky-200">
+                  当前 LoRA 会自动把每个模板转成官方推荐的 camera prompt，例如
+                  `&lt;sks&gt; front-left quarter view eye-level shot wide shot`，再拼回原模板 prompt。
+                  推荐强度是 `0.8-1.0`，默认 `0.9`。官方示例基于基础 `Qwen/Qwen-Image-Edit-2511`，不是
+                  Lightning。
+                </div>
+              )}
+
+              {selectedMultiAnglesLora && selectedLightning && (
+                <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-[11px] leading-5 text-amber-200">
+                  当前同时选择了 Lightning 和 Multiple-Angles LoRA。这个组合在本项目里允许使用，但官方 LoRA
+                  示例是基于基础 Qwen Edit 模型验证的；如果你更看重角度控制稳定性，优先用 FP8 基础模型。
+                </div>
+              )}
+            </div>
           </SectionCard>
 
           <SectionCard
@@ -252,12 +393,12 @@ export default function GenerationView({ store }: { store: StudioStore }) {
 
           <PrimaryButton
             loading={isGenerating}
-            disabled={noReferences || selectedTemplateIds.length === 0}
+            disabled={noReferences || selectedTemplateIds.length === 0 || unsupportedNativeLightning}
             onClick={() => void generate()}
             className="w-full"
           >
             <Sparkles className="h-4 w-4" />
-            {isGenerating ? "生成中..." : `生成 ${selectedTemplateIds.length} 个视图模板`}
+            {isGenerating ? "生成中..." : unsupportedNativeLightning ? "当前模型不支持原生生成" : `生成 ${selectedTemplateIds.length} 个视图模板`}
           </PrimaryButton>
           <p className="text-center text-xs text-zinc-600">当前参考图：{workspace.references.length} 张</p>
         </div>
@@ -358,4 +499,3 @@ export default function GenerationView({ store }: { store: StudioStore }) {
     </div>
   );
 }
-

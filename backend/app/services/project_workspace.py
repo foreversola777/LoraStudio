@@ -231,6 +231,8 @@ def run_project_generation(project_id: str, request: GenerateViewsRequest) -> Pr
         reference_paths,
         output_dir,
         model_id=request.qwen_model_id,
+        qwen_edit_lora_path=request.qwen_edit_lora_path,
+        qwen_edit_lora_scale=request.qwen_edit_lora_scale,
         true_cfg_scale=request.true_cfg_scale,
         num_inference_steps=request.num_inference_steps,
         guidance_scale=request.guidance_scale,

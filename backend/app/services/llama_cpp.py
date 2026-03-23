@@ -15,6 +15,7 @@ import httpx
 from PIL import Image
 
 from .. import config
+from ..caption_defaults import DEFAULT_TRAINING_TAG_USER_PROMPT
 from ..schemas import AutoCaptionRequest
 from ..storage import load_settings
 
@@ -217,7 +218,7 @@ class LlamaCppCaptionServer:
             self._log_handle = None
 
     def caption_image(self, image: Image.Image) -> str:
-        user_prompt = self.request.user_prompt.strip() or "Please describe this image."
+        user_prompt = self.request.user_prompt.strip() or DEFAULT_TRAINING_TAG_USER_PROMPT
         messages: list[dict[str, Any]] = []
         if self.request.system_prompt.strip():
             messages.append({"role": "system", "content": self.request.system_prompt.strip()})

@@ -28,11 +28,13 @@ const emptyDraft = { name: "", triggerWord: "", summary: "", notes: "" };
 
 const defaultGenerationForm: GenerateViewsRequest = {
   qwen_model_id: null,
+  qwen_edit_lora_path: null,
+  qwen_edit_lora_scale: 0.9,
   negative_prompt:
     "busy background, gradient background, props, scenery, extra people, text, watermark, logo, floor shadow, cropped feet, cropped head",
-  num_inference_steps: 36,
+  num_inference_steps: 28,
   guidance_scale: 1,
-  true_cfg_scale: 4,
+  true_cfg_scale: 3.5,
 };
 
 const defaultReferenceForm: GenerateReferenceRequest = {
@@ -57,8 +59,8 @@ const defaultAutoCaptionForm: AutoCaptionRequest = {
   model_id: null,
   quantization: "none",
   system_prompt:
-    "You are a professional image captioning assistant. Describe the image in detail, including subjects, clothing, pose, camera framing, background, and any visible text. Use concise natural language suitable for anime character LoRA training.",
-  user_prompt: "Please describe this image.",
+    "You are an anime and character dataset tagging assistant for LoRA training. Return exactly one line of comma-separated training tags. Do not write sentences, prose, explanations, markdown, numbering, or bullet points. Use short lowercase visual tags suitable for image-caption training. Describe only visible attributes. Preferred order: subject count, subject type, framing, camera angle, pose, expression, hair, eyes, outfit, accessories, body details, background. Prefer tags such as 1girl, solo, full body, upper body, front view, back view, side view, looking at viewer, white background. If an attribute is uncertain, omit it.",
+  user_prompt: "Return only comma-separated training tags for this image.",
   temperature: 0,
   top_p: 0,
   max_new_tokens: 1024,
@@ -100,6 +102,49 @@ const defaultTrainingForm: TrainingStartRequest = {
   gradient_checkpointing: true,
   sdpa: true,
 };
+
+function isSupportedQwenEditFp8Model(path: string | null | undefined) {
+  return path ? /fp8/i.test(path) && !/lightning/i.test(path) : false;
+}
+
+function findPreferredQwenEditModel(catalog: ModelCatalog | null, settings: StudioSettings | null) {
+  if (!catalog) {
+    return settings?.qwen_image_model_id ?? null;
+  }
+
+  const configuredModel = settings?.qwen_image_model_id ?? null;
+  if (isSupportedQwenEditFp8Model(configuredModel)) {
+    return configuredModel;
+  }
+
+  const officialScaledFp8 = catalog.qwen_edit_models.find((item) =>
+    /qwen_image_edit_2511_fp8_e4m3fn_scaled\.safetensors/i.test(item.path),
+  );
+  if (officialScaledFp8) {
+    return officialScaledFp8.path;
+  }
+
+  const supportedFp8 = catalog.qwen_edit_models.find((item) => isSupportedQwenEditFp8Model(item.path));
+  if (supportedFp8) {
+    return supportedFp8.path;
+  }
+
+  return configuredModel ?? catalog.qwen_edit_models[0]?.path ?? null;
+}
+
+function findPreferredQwenEditLora(catalog: ModelCatalog | null) {
+  if (!catalog) {
+    return null;
+  }
+  const official8Step = catalog.qwen_edit_loras.find((item) =>
+    /qwen-image-edit-2511-lightning-8steps/i.test(item.path),
+  );
+  if (official8Step) {
+    return official8Step.path;
+  }
+  const lightning = catalog.qwen_edit_loras.find((item) => /lightning/i.test(item.path));
+  return lightning?.path ?? null;
+}
 
 export function useStudio() {
   const [activeView, setActiveView] = useState<ViewState>("reference");
@@ -233,12 +278,21 @@ export function useStudio() {
   }, [loadAll]);
 
   useEffect(() => {
-    if (!settings) {
+    if (!settings || !catalog) {
       return;
     }
 
+    const preferredQwenEditModel = findPreferredQwenEditModel(catalog, settings);
+    const preferredQwenEditLora = findPreferredQwenEditLora(catalog);
+
     setGenerationForm((current) =>
-      current.qwen_model_id ? current : { ...current, qwen_model_id: settings.qwen_image_model_id },
+      current.qwen_model_id || current.qwen_edit_lora_path
+        ? current
+        : {
+            ...current,
+            qwen_model_id: preferredQwenEditModel,
+            qwen_edit_lora_path: preferredQwenEditLora,
+          },
     );
     setReferenceGenForm((current) =>
       current.model_id ? current : { ...current, model_id: settings.txt2img_model_id },
@@ -250,7 +304,7 @@ export function useStudio() {
       ...current,
       base_model: current.base_model || settings.txt2img_model_id,
     }));
-  }, [settings]);
+  }, [catalog, settings]);
 
   useEffect(() => {
     if (!selectedProjectId) {

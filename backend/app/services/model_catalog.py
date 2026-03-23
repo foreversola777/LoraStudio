@@ -11,6 +11,7 @@ _TXT2IMG_FILE_SUFFIXES = {".safetensors", ".ckpt"}
 _LORA_FILE_SUFFIXES = {".safetensors", ".bin"}
 _EMBEDDING_FILE_SUFFIXES = {".pt", ".bin", ".safetensors", ".ckpt"}
 _QWEN_EDIT_FILE_SUFFIXES = {".safetensors", ".gguf"}
+_QWEN_EDIT_LORA_FILE_SUFFIXES = {".safetensors", ".bin"}
 _QWEN_CAPTION_FILE_SUFFIXES = {".gguf"}
 
 
@@ -28,6 +29,17 @@ def _relative_label(root: Path, path: Path) -> str:
 
 def _embedding_token(path: Path) -> str:
     return path.stem.replace(" ", "_")
+
+
+def _looks_like_unsupported_qwen_edit_model_file(path: Path) -> bool:
+    name = path.name.lower()
+    if path.suffix.lower() not in _QWEN_EDIT_FILE_SUFFIXES:
+        return False
+    if "lightning" in name and "fp8" in name and "scaled" in name:
+        return True
+    if "lightning" in name and ("qwen-image-edit" in name or "qwen_image_edit" in name):
+        return True
+    return False
 
 
 def _configured_item(
@@ -110,6 +122,8 @@ def _scan_single_files(root: Path, *, kind: str, suffixes: set[str]) -> list[Mod
     for path in sorted((candidate for candidate in root.rglob("*") if candidate.is_file()), key=lambda item: str(item).lower()):
         if path.suffix.lower() not in suffixes:
             continue
+        if kind == "qwen_edit" and _looks_like_unsupported_qwen_edit_model_file(path):
+            continue
         if kind in ("txt2img", "qwen_edit"):
             ancestor = path.parent
             skip = False
@@ -174,6 +188,7 @@ def build_model_catalog() -> ModelCatalog:
     loras_root = Path(settings.loras_root)
     embeddings_root = Path(settings.embeddings_root)
     qwen_edit_root = Path(settings.qwen_edit_models_root)
+    qwen_edit_loras_root = Path(settings.qwen_edit_loras_root)
     qwen_caption_root = Path(settings.qwen_caption_models_root)
     training_output_root = Path(settings.training_output_root)
 
@@ -182,6 +197,7 @@ def build_model_catalog() -> ModelCatalog:
         loras_root,
         embeddings_root,
         qwen_edit_root,
+        qwen_edit_loras_root,
         qwen_caption_root,
         training_output_root,
     ):
@@ -192,6 +208,11 @@ def build_model_catalog() -> ModelCatalog:
 
     qwen_edit_models = _scan_diffusers_dirs(qwen_edit_root, kind="qwen_edit")
     qwen_edit_models.extend(_scan_single_files(qwen_edit_root, kind="qwen_edit", suffixes=_QWEN_EDIT_FILE_SUFFIXES))
+    qwen_edit_loras = _scan_single_files(
+        qwen_edit_loras_root,
+        kind="qwen_edit_lora",
+        suffixes=_QWEN_EDIT_LORA_FILE_SUFFIXES,
+    )
     qwen_caption_models = _scan_transformers_dirs(qwen_caption_root, kind="qwen_caption")
     qwen_caption_models.extend(_scan_qwen_caption_ggufs(qwen_caption_root))
     loras = _scan_single_files(loras_root, kind="lora", suffixes=_LORA_FILE_SUFFIXES)
@@ -203,6 +224,7 @@ def build_model_catalog() -> ModelCatalog:
             loras_root=str(loras_root.resolve()),
             embeddings_root=str(embeddings_root.resolve()),
             qwen_edit_models_root=str(qwen_edit_root.resolve()),
+            qwen_edit_loras_root=str(qwen_edit_loras_root.resolve()),
             qwen_caption_models_root=str(qwen_caption_root.resolve()),
             training_output_root=str(training_output_root.resolve()),
         ),
@@ -210,6 +232,7 @@ def build_model_catalog() -> ModelCatalog:
         loras=loras,
         embeddings=embeddings,
         qwen_edit_models=_with_configured(qwen_edit_models, kind="qwen_edit", selected_value=settings.qwen_image_model_id),
+        qwen_edit_loras=qwen_edit_loras,
         qwen_caption_models=_with_configured(
             qwen_caption_models,
             kind="qwen_caption",
